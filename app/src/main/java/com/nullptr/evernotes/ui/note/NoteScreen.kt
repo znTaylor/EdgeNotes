@@ -10,6 +10,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +60,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -85,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -105,6 +110,8 @@ import com.nullptr.evernotes.editor.ImageExportBuffer
 import com.nullptr.evernotes.editor.NoteEditorView
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
+import com.nullptr.evernotes.outliner.MindMapView
+import com.nullptr.evernotes.outliner.OutlinerEditorView
 import com.nullptr.evernotes.ui.common.ConflictResolutionDialog
 import com.nullptr.evernotes.ui.common.ModernBanner
 import com.nullptr.evernotes.ui.common.ModernSearchField
@@ -116,6 +123,7 @@ import com.nullptr.evernotes.ui.theme.LocalDarkTheme
 import com.nullptr.evernotes.ui.theme.LocalEditorThemeStyle
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -172,6 +180,7 @@ fun NoteScreen(
     var searchQuery by remember { mutableStateOf("") }
     var searchMatchIndex by remember { mutableIntStateOf(0) }
     var searchMatchCount by remember { mutableIntStateOf(0) }
+    var revealedOutlineNodeId by remember { mutableStateOf<String?>(null) }
 
     var showShareSheet by remember { mutableStateOf(false) }
     var shareMarkdownSnapshot by remember { mutableStateOf("") }
@@ -185,6 +194,38 @@ fun NoteScreen(
 
     val currentVm by rememberUpdatedState(vm)
 
+    suspend fun takeRichSnapshot(): Pair<String, String>? =
+        if (currentVm.viewMode == NoteViewMode.RichText) editorView?.snapshot() else null
+
+    val outlinerSearchMatches = remember(vm.viewMode, vm.outlineState.doc, searchQuery, showSearchBar) {
+        if (vm.viewMode == NoteViewMode.Outliner && showSearchBar && searchQuery.isNotBlank()) {
+            vm.outlineController.matchingNodeIds(searchQuery)
+        } else {
+            emptyList()
+        }
+    }
+
+    LaunchedEffect(vm.viewMode, showSearchBar, outlinerSearchMatches) {
+        if (vm.viewMode == NoteViewMode.Outliner) {
+            if (showSearchBar && searchQuery.isNotBlank()) {
+                searchMatchCount = outlinerSearchMatches.size
+                val clamped = if (outlinerSearchMatches.isEmpty()) 0 else searchMatchIndex.coerceIn(0, outlinerSearchMatches.lastIndex)
+                searchMatchIndex = clamped
+                outlinerSearchMatches.getOrNull(clamped)?.let { vm.revealOutlinerNode(it) }
+            } else {
+                searchMatchCount = 0
+                searchMatchIndex = 0
+            }
+        }
+    }
+
+    LaunchedEffect(revealedOutlineNodeId) {
+        if (revealedOutlineNodeId != null) {
+            delay(1800)
+            revealedOutlineNodeId = null
+        }
+    }
+
     fun insertSelectedImages(uris: List<Uri>) {
         if (uris.isEmpty()) return
         currentVm.insertImages(
@@ -192,7 +233,7 @@ fun NoteScreen(
             uris = uris,
             editorInsert = { src, alt -> editorView?.insertImage(src, alt) == true },
             editorGroup = { sources -> editorView?.groupImages(sources) == true },
-            takeSnapshot = { editorView?.snapshot() },
+            takeSnapshot = { takeRichSnapshot() },
         )
     }
 
@@ -227,7 +268,7 @@ fun NoteScreen(
             currentVm.insertAttachment(
                 context = context,
                 uri = uri,
-                takeSnapshot = { editorView?.snapshot() },
+                takeSnapshot = { takeRichSnapshot() },
             )
         }
     }
@@ -285,8 +326,8 @@ fun NoteScreen(
             if (result == SnackbarResult.ActionPerformed) {
                 when (notice.action) {
                     NoticeAction.UndoAi -> vm.undoLastAiApply(
-                        editorUndo = { editorView?.undo() == true },
-                        takeSnapshot = { editorView?.snapshot() },
+                        editorUndo = { vm.viewMode == NoteViewMode.RichText && editorView?.undo() == true },
+                        takeSnapshot = { takeRichSnapshot() },
                     )
                     NoticeAction.OpenCreatedNote -> notice.targetMemoId?.let(onOpenNote)
                     null -> Unit
@@ -330,7 +371,7 @@ fun NoteScreen(
         }
         leaving = true
         scope.launch {
-            val snapshot = if (vm.editing) editorView?.snapshot() else null
+            val snapshot = if (vm.editing) takeRichSnapshot() else null
             vm.onLeave(snapshot)
             onBack()
         }
@@ -342,7 +383,9 @@ fun NoteScreen(
             searchQuery = ""
             searchMatchIndex = 0
             searchMatchCount = 0
-            editorView?.search("", 0)
+            if (vm.viewMode == NoteViewMode.RichText) {
+                editorView?.search("", 0)
+            }
         } else {
             showSearchBar = true
         }
@@ -353,19 +396,28 @@ fun NoteScreen(
             vm.showMessage("正在处理附件，请稍候…")
         } else if (showSearchBar) {
             toggleSearchBar()
+        } else if (vm.viewMode == NoteViewMode.Outliner && vm.outlineController.zoomOut()) {
+            // Stepped back one breadcrumb zoom level inside Outliner.
         } else if (vm.editing) {
-            scope.launch { vm.finishEditing(editorView?.snapshot()) }
+            scope.launch { vm.finishEditing(takeRichSnapshot()) }
         } else {
             leave()
         }
     }
 
-    // Save when the app goes to the background while editing.
+    // Save when the app goes to the background while editing or after MindMap quick-edits.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && currentVm.editing) {
-                scope.launch { currentVm.saveInBackground(editorView?.snapshot()) }
+            if (event == Lifecycle.Event.ON_STOP) {
+                val needsSave = currentVm.editing ||
+                    (currentVm.viewMode != NoteViewMode.RichText && currentVm.outlineState.dirty)
+                if (needsSave) {
+                    scope.launch {
+                        val snapshot = if (currentVm.editing) takeRichSnapshot() else null
+                        currentVm.saveInBackground(snapshot)
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -389,8 +441,12 @@ fun NoteScreen(
         openingAi = true
         scope.launch {
             try {
-                val sel = if (vm.editing) editorView?.captureSelection() else null
-                val md = vm.currentMarkdownForAi { editorView?.snapshot() }
+                val sel = if (vm.editing && vm.viewMode == NoteViewMode.RichText) {
+                    editorView?.captureSelection()
+                } else {
+                    null
+                }
+                val md = vm.currentMarkdownForAi { takeRichSnapshot() }
                 aiSheetSelection = sel
                 aiSheetSourceMarkdown = md
                 showAiSheet = true
@@ -403,7 +459,7 @@ fun NoteScreen(
     fun openShareSheet() {
         if (memo == null || isTrashed) return
         scope.launch {
-            shareMarkdownSnapshot = vm.currentMarkdownForAi { editorView?.snapshot() }
+            shareMarkdownSnapshot = vm.currentMarkdownForAi { takeRichSnapshot() }
             showShareSheet = true
         }
     }
@@ -419,11 +475,34 @@ fun NoteScreen(
                 },
                 title = {},
                 actions = {
-                    if (vm.editing) {
+                    if (vm.viewMode == NoteViewMode.MindMap) {
+                        if (memo != null) {
+                            IconButton(
+                                onClick = {
+                                    vm.switchViewMode(NoteViewMode.Outliner) { null }
+                                    showSearchBar = true
+                                },
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = "页内查找")
+                            }
+                            if (!isTrashed) {
+                                IconButton(onClick = ::openShareSheet) {
+                                    Icon(Icons.Default.Share, contentDescription = "分享与导出")
+                                }
+                                IconButton(
+                                    onClick = ::openAiAssistant,
+                                    enabled = !openingAi,
+                                ) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
+                                }
+                            }
+                        }
+                    } else if (vm.editing) {
+                        val searchEnabled = vm.viewMode != NoteViewMode.RichText || ready
                         if (memo != null && !isTrashed) {
                             IconButton(
                                 onClick = ::toggleSearchBar,
-                                enabled = ready,
+                                enabled = searchEnabled,
                             ) {
                                 Icon(Icons.Default.Search, contentDescription = "页内查找")
                             }
@@ -434,22 +513,32 @@ fun NoteScreen(
                                 Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
                             }
                         }
-                        IconButton(
-                            onClick = { showInsertSheet = true },
-                            enabled = vm.uploadProgress == null,
-                        ) {
-                            Icon(Icons.Default.AttachFile, contentDescription = "插入图片或附件")
+                        if (vm.viewMode == NoteViewMode.RichText) {
+                            IconButton(
+                                onClick = { showInsertSheet = true },
+                                enabled = vm.uploadProgress == null,
+                            ) {
+                                Icon(Icons.Default.AttachFile, contentDescription = "插入图片或附件")
+                            }
+                        } else if (!isTrashed && vm.currentSession != null) {
+                            IconButton(
+                                onClick = { showVoiceSheet = true },
+                                enabled = vm.uploadProgress == null,
+                            ) {
+                                Icon(Icons.Default.Mic, contentDescription = "语音速记")
+                            }
                         }
                         IconButton(
-                            onClick = { scope.launch { vm.finishEditing(editorView?.snapshot()) } },
+                            onClick = { scope.launch { vm.finishEditing(takeRichSnapshot()) } },
                             enabled = vm.uploadProgress == null,
                         ) {
                             Icon(Icons.Default.Check, contentDescription = "完成")
                         }
                     } else if (memo != null) {
+                        val searchEnabled = vm.viewMode != NoteViewMode.RichText || ready
                         IconButton(
                             onClick = ::toggleSearchBar,
-                            enabled = ready,
+                            enabled = searchEnabled,
                         ) {
                             Icon(Icons.Default.Search, contentDescription = "页内查找")
                         }
@@ -552,11 +641,21 @@ fun NoteScreen(
                             onValueChange = { q ->
                                 searchQuery = q
                                 searchMatchIndex = 0
-                                if (q.isBlank()) {
-                                    searchMatchCount = 0
-                                    editorView?.search("", 0)
+                                if (vm.viewMode == NoteViewMode.Outliner) {
+                                    if (q.isBlank()) {
+                                        searchMatchCount = 0
+                                    } else {
+                                        val matches = vm.outlineController.matchingNodeIds(q)
+                                        searchMatchCount = matches.size
+                                        matches.firstOrNull()?.let { vm.revealOutlinerNode(it) }
+                                    }
                                 } else {
-                                    editorView?.search(q, 0)
+                                    if (q.isBlank()) {
+                                        searchMatchCount = 0
+                                        editorView?.search("", 0)
+                                    } else {
+                                        editorView?.search(q, 0)
+                                    }
                                 }
                             },
                             placeholder = "在笔记内查找…",
@@ -579,8 +678,17 @@ fun NoteScreen(
                         IconButton(
                             enabled = searchMatchCount > 0,
                             onClick = {
-                                val prev = (searchMatchIndex - 1 + searchMatchCount) % searchMatchCount
-                                editorView?.search(searchQuery, prev)
+                                if (vm.viewMode == NoteViewMode.Outliner) {
+                                    val count = outlinerSearchMatches.size
+                                    if (count > 0) {
+                                        val prev = (searchMatchIndex - 1 + count) % count
+                                        searchMatchIndex = prev
+                                        vm.revealOutlinerNode(outlinerSearchMatches[prev])
+                                    }
+                                } else {
+                                    val prev = (searchMatchIndex - 1 + searchMatchCount) % searchMatchCount
+                                    editorView?.search(searchQuery, prev)
+                                }
                             },
                             modifier = Modifier.size(36.dp),
                         ) {
@@ -589,8 +697,17 @@ fun NoteScreen(
                         IconButton(
                             enabled = searchMatchCount > 0,
                             onClick = {
-                                val next = (searchMatchIndex + 1) % searchMatchCount
-                                editorView?.search(searchQuery, next)
+                                if (vm.viewMode == NoteViewMode.Outliner) {
+                                    val count = outlinerSearchMatches.size
+                                    if (count > 0) {
+                                        val next = (searchMatchIndex + 1) % count
+                                        searchMatchIndex = next
+                                        vm.revealOutlinerNode(outlinerSearchMatches[next])
+                                    }
+                                } else {
+                                    val next = (searchMatchIndex + 1) % searchMatchCount
+                                    editorView?.search(searchQuery, next)
+                                }
                             },
                             modifier = Modifier.size(36.dp),
                         ) {
@@ -695,8 +812,9 @@ fun NoteScreen(
                         onOpenNotebookPicker = { showNotebookPicker = true },
                         onOpenTagPicker = { showTagPicker = true },
                     )
+                } else {
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 }
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
             } else if (memo != null) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -732,63 +850,148 @@ fun NoteScreen(
                     onOpenTagPicker = { showTagPicker = true },
                 )
             }
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                AndroidView(
-                    factory = { ctx ->
-                        NoteEditorView(
-                            ctx,
-                            resourceLoader = { source ->
-                                val session = container.sessions.session.value ?: return@NoteEditorView null
-                                container.resourceCache.loadForWebView(
-                                    client = container.clientFor(session),
-                                    http = container.http,
-                                    pendingResources = container.pendingResources,
-                                    scope = session.scope,
-                                    source = source,
-                                )
-                            },
-                            wenkaiFile = container.noteFonts::wenkaiFileBlocking,
-                        ).also { view ->
-                            // WRAP_CONTENT (the AndroidView default) makes WebView size its layout
-                            // viewport to the content, which collapses the editor's height:100% shell to 0.
-                            view.layoutParams = android.view.ViewGroup.LayoutParams(
-                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            view.listener = object : NoteEditorView.Listener {
-                                override fun onReady() { ready = true }
-                                override fun onChange(markdown: String, json: String) = currentVm.onEditorChange(markdown, json)
-                                override fun onDoubleTap() { if (!currentVm.editing) currentVm.startEditing() }
-                                override fun onPickImage() {
-                                    if (currentVm.editing && currentVm.uploadProgress == null) {
-                                        showInsertSheet = true
-                                    }
-                                }
-                                override fun onImagePreview(source: String, alt: String) {
-                                    imagePreview = ImagePreviewState(source, alt)
-                                }
-                                override fun onResourcePress(targetJson: String) {
-                                    ResourceDocumentCodec.parseTarget(targetJson)?.let {
-                                        activeResourceTarget = it
-                                    }
-                                }
-                                override fun onSearchResult(count: Int, index: Int) {
-                                    searchMatchCount = count
-                                    searchMatchIndex = if (count > 0) index.coerceIn(0, count - 1) else 0
-                                }
-                                override fun onImageExportEvent(type: String, payload: JsonObject) {
-                                    val res = imageExportBuffer.consume(type, payload) ?: return
-                                    exportingImage = false
-                                    imageExportResult = res
-                                }
+            if (memo != null) {
+                NoteViewModeBar(
+                    selected = vm.viewMode,
+                    enabled = !leaving && vm.uploadProgress == null,
+                    onSelect = { target ->
+                        if (target != vm.viewMode) {
+                            if (target == NoteViewMode.MindMap && showSearchBar) {
+                                toggleSearchBar()
+                            } else if (vm.viewMode == NoteViewMode.RichText && showSearchBar) {
+                                editorView?.search("", 0)
                             }
-                            editorView = view
+                            if (target != NoteViewMode.Outliner) {
+                                revealedOutlineNodeId = null
+                            }
+                            vm.switchViewMode(target) { takeRichSnapshot() }
                         }
                     },
-                    onRelease = { it.destroy() },
-                    modifier = Modifier.fillMaxSize(),
                 )
-                if (!ready) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                )
+            }
+            val activeOutlinerNodeId = when {
+                vm.viewMode == NoteViewMode.Outliner && showSearchBar && searchQuery.isNotBlank() ->
+                    outlinerSearchMatches.getOrNull(searchMatchIndex)
+                else -> revealedOutlineNodeId
+            }
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when (vm.viewMode) {
+                    NoteViewMode.RichText -> {
+                        AndroidView(
+                            factory = { ctx ->
+                                NoteEditorView(
+                                    ctx,
+                                    resourceLoader = { source ->
+                                        val session = container.sessions.session.value ?: return@NoteEditorView null
+                                        container.resourceCache.loadForWebView(
+                                            client = container.clientFor(session),
+                                            http = container.http,
+                                            pendingResources = container.pendingResources,
+                                            scope = session.scope,
+                                            source = source,
+                                        )
+                                    },
+                                    wenkaiFile = container.noteFonts::wenkaiFileBlocking,
+                                ).also { view ->
+                                    // WRAP_CONTENT (the AndroidView default) makes WebView size its layout
+                                    // viewport to the content, which collapses the editor's height:100% shell to 0.
+                                    view.layoutParams = android.view.ViewGroup.LayoutParams(
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                    )
+                                    view.listener = object : NoteEditorView.Listener {
+                                        override fun onReady() { ready = true }
+                                        override fun onChange(markdown: String, json: String) = currentVm.onEditorChange(markdown, json)
+                                        override fun onDoubleTap() { if (!currentVm.editing) currentVm.startEditing() }
+                                        override fun onPickImage() {
+                                            if (currentVm.editing && currentVm.uploadProgress == null) {
+                                                showInsertSheet = true
+                                            }
+                                        }
+                                        override fun onImagePreview(source: String, alt: String) {
+                                            imagePreview = ImagePreviewState(source, alt)
+                                        }
+                                        override fun onResourcePress(targetJson: String) {
+                                            ResourceDocumentCodec.parseTarget(targetJson)?.let {
+                                                activeResourceTarget = it
+                                            }
+                                        }
+                                        override fun onSearchResult(count: Int, index: Int) {
+                                            searchMatchCount = count
+                                            searchMatchIndex = if (count > 0) index.coerceIn(0, count - 1) else 0
+                                        }
+                                        override fun onImageExportEvent(type: String, payload: JsonObject) {
+                                            val res = imageExportBuffer.consume(type, payload) ?: return
+                                            exportingImage = false
+                                            imageExportResult = res
+                                        }
+                                    }
+                                    editorView = view
+                                }
+                            },
+                            onRelease = { view ->
+                                ready = false
+                                if (editorView === view) {
+                                    editorView = null
+                                }
+                                view.listener = null
+                                view.destroy()
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (!ready) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    }
+                    NoteViewMode.Outliner -> {
+                        val outlinerModifier = if (!vm.editing && vm.readOnlyReason == null) {
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(vm.editing, vm.readOnlyReason) {
+                                    detectTapGestures(
+                                        onDoubleTap = {
+                                            if (!currentVm.editing && currentVm.readOnlyReason == null) {
+                                                currentVm.startEditing()
+                                            }
+                                        },
+                                    )
+                                }
+                        } else {
+                            Modifier.fillMaxSize()
+                        }
+                        Box(modifier = outlinerModifier) {
+                            OutlinerEditorView(
+                                controller = vm.outlineController,
+                                state = vm.outlineState,
+                                readOnly = !vm.editing || vm.readOnlyReason != null,
+                                searchQuery = if (showSearchBar) searchQuery else "",
+                                activeSearchNodeId = activeOutlinerNodeId,
+                                onContentMutated = vm::onOutlinerMutated,
+                                onSwitchToRichTextForRawBlock = {
+                                    vm.switchViewMode(NoteViewMode.RichText) { takeRichSnapshot() }
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    NoteViewMode.MindMap -> {
+                        MindMapView(
+                            rootTitle = displayTitle(if (vm.editing) vm.title else memo?.title),
+                            controller = vm.outlineController,
+                            state = vm.outlineState,
+                            readOnly = vm.readOnlyReason != null,
+                            onContentMutated = vm::onOutlinerMutated,
+                            onJumpToOutlinerNode = { nodeId ->
+                                revealedOutlineNodeId = nodeId
+                                vm.revealOutlinerNode(nodeId)
+                            },
+                            onExportError = { err -> vm.showMessage(err) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
         }
     }
@@ -869,7 +1072,7 @@ fun NoteScreen(
             notebooks = notebooks,
             selectedNotebookId = memo.notebookId,
             onSelect = { nb ->
-                vm.moveToNotebook(nb.id) { editorView?.snapshot() }
+                vm.moveToNotebook(nb.id) { takeRichSnapshot() }
             },
             onDismiss = { showNotebookPicker = false },
         )
@@ -881,11 +1084,11 @@ fun NoteScreen(
             initialTags = memo.tags,
             allTags = allTags,
             onConfirm = { newTags ->
-                vm.updateTags(newTags) { editorView?.snapshot() }
+                vm.updateTags(newTags) { takeRichSnapshot() }
             },
             onDismiss = { showTagPicker = false },
             onSuggestTags = if (session != null && !isTrashed) {
-                { vm.suggestAiTags { editorView?.snapshot() } }
+                { vm.suggestAiTags { takeRichSnapshot() } }
             } else null,
         )
     }
@@ -907,8 +1110,10 @@ fun NoteScreen(
                     draftMarkdown = draft,
                     mode = mode,
                     selectionMode = selectionMode,
-                    editorApplySelection = { text, append -> editorView?.applySelectionDraft(text, append) == true },
-                    takeSnapshot = { editorView?.snapshot() },
+                    editorApplySelection = { text, append ->
+                        vm.viewMode == NoteViewMode.RichText && editorView?.applySelectionDraft(text, append) == true
+                    },
+                    takeSnapshot = { takeRichSnapshot() },
                 )
             },
             onSaveAsNewNote = { draft, actionLabel ->
@@ -916,7 +1121,7 @@ fun NoteScreen(
                 vm.saveAiDraftAsNewNote(draft, actionLabel)
             },
             onAddTag = { tag ->
-                vm.addSuggestedTag(tag) { editorView?.snapshot() }
+                vm.addSuggestedTag(tag) { takeRichSnapshot() }
             },
             onOpenCompanion = {
                 showAiSheet = false
@@ -934,7 +1139,7 @@ fun NoteScreen(
             memo = memo,
             notebookName = notebooks.firstOrNull { it.id == memo.notebookId }?.name ?: "笔记本",
             markdownForExport = shareMarkdownSnapshot,
-            canExportLongImage = !vm.editing && ready,
+            canExportLongImage = !vm.editing && ready && vm.viewMode == NoteViewMode.RichText,
             exportingImage = exportingImage,
             exportedImageResult = imageExportResult,
             pendingImageIntent = pendingImageIntent,
@@ -972,7 +1177,7 @@ fun NoteScreen(
             canInsertIntoCurrentNote = memo != null && !isTrashed && vm.readOnlyReason == null,
             onInsertIntoNote = { transcript, audioFile ->
                 showVoiceSheet = false
-                vm.insertVoiceNote(context, transcript, audioFile) { editorView?.snapshot() }
+                vm.insertVoiceNote(context, transcript, audioFile) { takeRichSnapshot() }
             },
             onCreateNewNote = { transcript, audioFile ->
                 showVoiceSheet = false
@@ -1034,7 +1239,7 @@ fun NoteScreen(
                     enabled = tplName.isNotBlank(),
                     onClick = {
                         showSaveTemplateDialog = false
-                        vm.saveAsTemplate(tplName, tplDesc) { editorView?.snapshot() }
+                        vm.saveAsTemplate(tplName, tplDesc) { takeRichSnapshot() }
                     },
                 ) { Text("保存") }
             },
@@ -1126,16 +1331,16 @@ fun NoteScreen(
                 saveAsLauncher.launch(suggested)
             },
             onRename = { resTarget, newName ->
-                vm.renameResource(resTarget, newName) { editorView?.snapshot() }
+                vm.renameResource(resTarget, newName) { takeRichSnapshot() }
                 imagePreview = null
             },
             onDelete = { resTarget ->
-                vm.deleteResource(resTarget) { editorView?.snapshot() }
+                vm.deleteResource(resTarget) { takeRichSnapshot() }
                 imagePreview = null
             },
             onTranscribeAudio = if (!isTrashed && vm.readOnlyReason == null && currentSession != null) {
                 { resTarget, rawFile, mimeType ->
-                    vm.transcribeResource(resTarget, rawFile, mimeType) { editorView?.snapshot() }
+                    vm.transcribeResource(resTarget, rawFile, mimeType) { takeRichSnapshot() }
                 }
             } else null,
             onDismiss = { activeResourceTarget = null },
@@ -1170,6 +1375,29 @@ fun NoteScreen(
             },
             dismissButton = { TextButton(onClick = { confirmPermanentDelete = false }) { Text("取消") } },
         )
+    }
+}
+
+@Composable
+private fun NoteViewModeBar(
+    selected: NoteViewMode,
+    enabled: Boolean,
+    onSelect: (NoteViewMode) -> Unit,
+) {
+    SingleChoiceSegmentedButtonRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        NoteViewMode.entries.forEachIndexed { index, mode ->
+            SegmentedButton(
+                selected = mode == selected,
+                enabled = enabled,
+                onClick = { onSelect(mode) },
+                shape = SegmentedButtonDefaults.itemShape(index, NoteViewMode.entries.size),
+                label = { Text(mode.label, maxLines = 1) },
+            )
+        }
     }
 }
 

@@ -7,6 +7,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Default editing surface used when creating or opening a new note in edit mode. */
+enum class DefaultEditorMode(val id: String, val label: String) {
+    RichText("richtext", "富文本"),
+    Outliner("outliner", "幕布大纲"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): DefaultEditorMode =
+            entries.firstOrNull { it.id == id } ?: RichText
+    }
+}
+
 /** Small UI state that should survive restarts, kept per account scope. */
 class UiPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("edgenotes_ui", Context.MODE_PRIVATE)
@@ -35,6 +47,16 @@ class UiPreferences(context: Context) {
         _appTheme.value = theme
     }
 
+    private val _defaultEditorMode = MutableStateFlow(
+        DefaultEditorMode.fromId(prefs.getString(KEY_DEFAULT_EDITOR_MODE, null)),
+    )
+    val defaultEditorMode: StateFlow<DefaultEditorMode> = _defaultEditorMode.asStateFlow()
+
+    fun setDefaultEditorMode(mode: DefaultEditorMode) {
+        prefs.edit().putString(KEY_DEFAULT_EDITOR_MODE, mode.id).apply()
+        _defaultEditorMode.value = mode
+    }
+
     /** Last notebook chosen in the sidebar; null means "全部笔记". */
     fun lastNotebookId(scope: String): String? = prefs.getString(key(scope), null)
 
@@ -59,5 +81,6 @@ class UiPreferences(context: Context) {
         const val KEY_COMPRESS_IMAGES = "compress_images"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_APP_THEME = "app_theme"
+        const val KEY_DEFAULT_EDITOR_MODE = "default_editor_mode"
     }
 }

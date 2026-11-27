@@ -58,6 +58,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.BuildConfig
+import com.nullptr.evernotes.data.DefaultEditorMode
 import com.nullptr.evernotes.data.db.OutboxEntity
 import com.nullptr.evernotes.data.sync.createPayload
 import com.nullptr.evernotes.data.sync.updatePayload
@@ -99,10 +100,12 @@ class SettingsViewModel(val container: AppContainer) : ViewModel() {
     val compressImages = container.uiPreferences.compressImages
     val themeMode = container.uiPreferences.themeMode
     val appTheme = container.uiPreferences.appTheme
+    val defaultEditorMode = container.uiPreferences.defaultEditorMode
 
     fun setCompressImages(enabled: Boolean) = container.uiPreferences.setCompressImages(enabled)
     fun selectThemeMode(mode: ThemeMode) = container.uiPreferences.setThemeMode(mode)
     fun selectAppTheme(theme: AppTheme) = container.uiPreferences.setAppTheme(theme)
+    fun selectDefaultEditorMode(mode: DefaultEditorMode) = container.uiPreferences.setDefaultEditorMode(mode)
 
     fun syncNow() {
         viewModelScope.launch { container.sync.syncNow(force = true) }
@@ -250,6 +253,27 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                         item = item,
                         onResolveConflict = { conflictTarget = item },
                         onDiscard = { vm.discard(item) },
+                    )
+                }
+            }
+            item {
+                val selectedEditorMode by vm.defaultEditorMode.collectAsState()
+                Section("编辑器") {
+                    Text("新建笔记默认模式", style = MaterialTheme.typography.labelLarge)
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        DefaultEditorMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = mode == selectedEditorMode,
+                                onClick = { vm.selectDefaultEditorMode(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(index, DefaultEditorMode.entries.size),
+                                label = { Text(mode.label, maxLines = 1) },
+                            )
+                        }
+                    }
+                    Text(
+                        "新建笔记进入编辑时默认使用富文本或幕布大纲；已有笔记仍支持随时切换三视图。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

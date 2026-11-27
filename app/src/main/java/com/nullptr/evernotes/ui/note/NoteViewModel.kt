@@ -402,8 +402,9 @@ class NoteViewModel(
         val s = scope ?: return@withLock
         if (readOnlyReason != null) return@withLock
         val inOutlineMode = viewMode != NoteViewMode.RichText
-        val outlineDirtyAtStart = inOutlineMode && outlineController.state.dirty
-        if (outlineDirtyAtStart) {
+        val outlinerRevAtSave = outlineController.state.revision
+        val savedOutliner = inOutlineMode && outlineController.state.dirty
+        if (savedOutliner) {
             pendingMarkdown = outlineController.serializeMarkdown()
             pendingJson = null
             bodyDirty = true
@@ -413,7 +414,7 @@ class NoteViewModel(
         val markdown = if (bodyDirty) pendingMarkdown ?: savedMarkdown else savedMarkdown
         val json = if (bodyDirty) pendingJson else null
         if (title == savedTitle && markdown == savedMarkdown && (json == null || json == savedJson)) {
-            if (outlineDirtyAtStart && outlineController.serializeMarkdown() == markdown) {
+            if (savedOutliner && outlineController.state.revision == outlinerRevAtSave) {
                 outlineController.markSaved()
                 bodyDirty = false
                 pendingMarkdown = null
@@ -431,8 +432,8 @@ class NoteViewModel(
             } else if (markdown != prevSavedMarkdown) {
                 savedJson = null
             }
-            if (inOutlineMode) {
-                if (outlineDirtyAtStart && outlineController.serializeMarkdown() == markdown) {
+            if (inOutlineMode && (!savedOutliner || outlineController.state.revision == outlinerRevAtSave)) {
+                if (savedOutliner) {
                     outlineController.markSaved()
                 }
                 if (!outlineController.state.dirty) {
@@ -1197,7 +1198,7 @@ class NoteViewModel(
     fun saveInBackground(snapshot: Pair<String, String>?) {
         if (!editing && (viewMode == NoteViewMode.RichText || !outlineController.state.dirty)) return
         saveJob?.cancel()
-        container.appScope.launch {
+        container.appScope.launch(Dispatchers.Main.immediate) {
             save(if (viewMode == NoteViewMode.RichText) snapshot else null)
         }
     }

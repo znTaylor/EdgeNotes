@@ -193,4 +193,69 @@ class OutlineControllerTest {
         assertEquals(1, c.state.doc.roots.size)
         assertEquals(listOf(firstId, childId), c.state.doc.roots[0].children.map { it.id })
     }
+
+    @Test
+    fun collapseToLevel1AndZoomToKeepFocusedNodeVisibleWithoutDirtying() {
+        val c = controller("- A\n  - A1\n    - A1a\n- B\n  - B1")
+        val aId = c.state.doc.roots[0].id
+        val a1Id = c.state.doc.roots[0].children[0].id
+        val a1aId = c.state.doc.roots[0].children[0].children[0].id
+        val bId = c.state.doc.roots[1].id
+        val b1Id = c.state.doc.roots[1].children[0].id
+
+        // Focus deep inside A; collapseToLevel1 moves focus up to A (0..0) without dirtying
+        c.focusNode(a1aId, 1, 2)
+        c.collapseToLevel1()
+        assertEquals(aId, c.state.focusedNodeId)
+        assertEquals(0, c.state.selectionStart)
+        assertEquals(0, c.state.selectionEnd)
+        assertFalse(c.state.dirty)
+
+        // Expand all, focus A (outside B's subtree), zoomTo(B) moves focus to B's first visible non-raw child B1
+        c.expandAll()
+        c.focusNode(aId, 0, 1)
+        c.zoomTo(bId)
+        assertEquals(bId, c.state.zoomedRootId)
+        assertEquals(b1Id, c.state.focusedNodeId)
+        assertEquals(0, c.state.selectionStart)
+        assertEquals(0, c.state.selectionEnd)
+        assertFalse(c.state.dirty)
+
+        // zoomTo a leaf node sets focusedNodeId = null
+        c.zoomTo(b1Id)
+        assertEquals(b1Id, c.state.zoomedRootId)
+        assertNull(c.state.focusedNodeId)
+        assertFalse(c.state.dirty)
+
+        // When focus is already a strict descendant of the zoom target (e.g. A1a inside A), zoomTo(A) keeps it
+        c.zoomTo(null)
+        c.focusNode(a1aId, 1, 1)
+        c.zoomTo(aId)
+        assertEquals(a1aId, c.state.focusedNodeId)
+        assertEquals(1, c.state.selectionStart)
+        assertFalse(c.state.dirty)
+
+        // Zoomed collapseToLevel1 collapses level-1 children under zoomed root and clamps focus to A1
+        c.collapseToLevel1()
+        assertEquals(a1Id, c.state.focusedNodeId)
+        assertEquals(0, c.state.selectionStart)
+        assertFalse(c.state.dirty)
+    }
+
+    @Test
+    fun backspaceAtStartGuardsSoleChildOfZoomedRoot() {
+        val c = controller("- Parent\n  - ")
+        val parentId = c.state.doc.roots[0].id
+        val soleChildId = c.state.doc.roots[0].children[0].id
+
+        c.zoomTo(parentId)
+        assertEquals(listOf(soleChildId), c.visibleItems().map { it.node.id })
+
+        c.backspaceAtStart(soleChildId)
+
+        assertEquals(1, c.state.doc.roots[0].children.size)
+        assertEquals(listOf(soleChildId), c.visibleItems().map { it.node.id })
+        assertEquals(soleChildId, c.state.focusedNodeId)
+        assertFalse(c.state.dirty)
+    }
 }

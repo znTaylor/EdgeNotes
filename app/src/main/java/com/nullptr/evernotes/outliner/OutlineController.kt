@@ -259,14 +259,14 @@ class OutlineController(
                 return
             }
             if (node.children.isEmpty()) {
-                if (loc.parentId == null && state.doc.roots.size <= 1) {
+                if (isSoleTopLevelInScope(loc)) {
                     return
                 }
                 pushStructuralUndo()
                 val (afterRemove, _) = removeSubtree(state.doc.roots, nodeId)
-                val nextFocus = prevVisible
-                val focusOffset = if (nextFocus != null && nextFocus.rawBlock == null) {
-                    nextFocus.text.length
+                val nextFocus = prevVisible ?: visible.getOrNull(visIndex + 1)?.node
+                val focusOffset = if (prevVisible != null && prevVisible.rawBlock == null) {
+                    prevVisible.text.length
                 } else {
                     0
                 }
@@ -619,8 +619,32 @@ class OutlineController(
                 }
             }
         }
-        if (updatedRoots != state.doc.roots) {
-            emitState(doc = OutlineDocument(updatedRoots))
+        val level1Nodes = if (zoomedId == null) {
+            updatedRoots
+        } else {
+            findNode(updatedRoots, zoomedId)?.children ?: emptyList()
+        }
+        val currentFocus = state.focusedNodeId
+        val collapsedAncestor = if (currentFocus != null) {
+            level1Nodes.firstOrNull { l1 ->
+                l1.collapsed && l1.children.isNotEmpty() &&
+                    l1.id != currentFocus && containsNode(l1.children, currentFocus)
+            }
+        } else {
+            null
+        }
+        val nextFocus = collapsedAncestor?.id ?: currentFocus
+        val focusMoved = nextFocus != currentFocus
+        if (focusMoved) {
+            resetCoalescing()
+        }
+        if (updatedRoots != state.doc.roots || focusMoved) {
+            emitState(
+                doc = OutlineDocument(updatedRoots),
+                focusedNodeId = nextFocus,
+                selectionStart = if (focusMoved) 0 else state.selectionStart,
+                selectionEnd = if (focusMoved) 0 else state.selectionEnd,
+            )
         }
     }
 
@@ -732,8 +756,27 @@ class OutlineController(
         }
         val target = findNode(state.doc.roots, nodeId) ?: return
         if (target.rawBlock != null) return
-        if (state.zoomedRootId != nodeId) {
-            emitState(zoomedRootId = nodeId)
+
+        val currentFocus = state.focusedNodeId
+        val isStrictDescendant = currentFocus != null &&
+            currentFocus != nodeId &&
+            isAncestor(state.doc.roots, ancestorId = nodeId, descendantId = currentFocus)
+        val nextFocus = if (isStrictDescendant) {
+            currentFocus
+        } else {
+            firstVisibleEditableNode(target.children)?.id
+        }
+        val focusChanged = nextFocus != currentFocus
+        if (focusChanged) {
+            resetCoalescing()
+        }
+        if (state.zoomedRootId != nodeId || focusChanged) {
+            emitState(
+                zoomedRootId = nodeId,
+                focusedNodeId = nextFocus,
+                selectionStart = if (focusChanged) 0 else state.selectionStart,
+                selectionEnd = if (focusChanged) 0 else state.selectionEnd,
+            )
         }
     }
 
@@ -1083,6 +1126,22 @@ class OutlineController(
         state = next
         onStateChanged?.invoke(next)
         return next
+    }
+
+    private fun isSoleTopLevelInScope(loc: NodeLocation): Boolean {
+        if (loc.parentId == null) return state.doc.roots.size <= 1
+        val zoomedId = state.zoomedRootId ?: return false
+        return loc.parentId == zoomedId && loc.siblings.size <= 1
+    }
+
+    private fun firstVisibleEditableNode(nodes: List<OutlineNode>): OutlineNode? {
+        for (node in nodes) {
+            if (node.rawBlock == null) return node
+            if (!node.collapsed && node.children.isNotEmpty()) {
+                firstVisibleEditableNode(node.children)?.let { return it }
+            }
+        }
+        return null
     }
 
     private fun relativeChain(nodeId: String): List<OutlineNode>? {

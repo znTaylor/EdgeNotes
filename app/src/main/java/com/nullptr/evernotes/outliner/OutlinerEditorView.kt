@@ -190,8 +190,16 @@ fun OutlinerEditorView(
     var pendingNoteFocusNodeId by remember { mutableStateOf<String?>(null) }
     var dragState by remember { mutableStateOf<OutlineDragState?>(null) }
 
+    val isSearchFiltering = searchQuery.isNotBlank()
+    val currentSearchQuery by rememberUpdatedState(searchQuery)
     val currentVisibleItems by rememberUpdatedState(visibleItems)
     val depthStepPx = with(density) { INDENT_STEP_DP.toPx() }
+
+    LaunchedEffect(isSearchFiltering) {
+        if (isSearchFiltering) {
+            dragState = null
+        }
+    }
 
     LaunchedEffect(state.focusedNodeId, readOnly) {
         if (readOnly) {
@@ -200,9 +208,15 @@ fun OutlinerEditorView(
             return@LaunchedEffect
         }
         val targetId = state.focusedNodeId
+        if (activeNoteNodeId != null && targetId != activeNoteNodeId) {
+            activeNoteNodeId = null
+            pendingNoteFocusNodeId = null
+        }
         if (targetId != lastObservedFocusId) {
             lastObservedFocusId = targetId
-            pendingFocusNodeId = targetId
+            if (targetId != null && activeNoteNodeId != targetId) {
+                pendingFocusNodeId = targetId
+            }
         }
         if (targetId != null) {
             val idx = visibleItems.indexOfFirst { it.node.id == targetId }
@@ -276,6 +290,7 @@ fun OutlinerEditorView(
                         controller = controller,
                         state = state,
                         readOnly = readOnly,
+                        isSearchFiltering = isSearchFiltering,
                         isActiveSearchMatch = node.id == activeSearchNodeId,
                         isBeingDragged = isBeingDragged,
                         inlineStyles = inlineStyles,
@@ -294,6 +309,18 @@ fun OutlinerEditorView(
                         onRequestNoteEdit = { id ->
                             activeNoteNodeId = id
                             pendingNoteFocusNodeId = id
+                            lastObservedFocusId = id
+                            pendingFocusNodeId = null
+                            if (state.focusedNodeId != id) {
+                                controller.focusNode(id, node.text.length, node.text.length)
+                            }
+                        },
+                        onNoteFocusGain = { id ->
+                            if (state.focusedNodeId != id) {
+                                lastObservedFocusId = id
+                                pendingFocusNodeId = null
+                                controller.focusNode(id, node.text.length, node.text.length)
+                            }
                         },
                         onNoteBlur = { id, _ ->
                             if (activeNoteNodeId == id) {
@@ -303,6 +330,7 @@ fun OutlinerEditorView(
                         onContentMutated = onContentMutated,
                         onSwitchToRichTextForRawBlock = onSwitchToRichTextForRawBlock,
                         onStartDrag = { handleCoords, startOffset ->
+                            if (readOnly || currentSearchQuery.isNotBlank()) return@OutlineRow
                             val itemsSnapshot = currentVisibleItems
                             val selfIdx = itemsSnapshot.indexOfFirst { it.node.id == node.id }
                             if (selfIdx < 0) return@OutlineRow
@@ -352,6 +380,10 @@ fun OutlinerEditorView(
                             )
                         },
                         onDragDelta = { delta ->
+                            if (readOnly || currentSearchQuery.isNotBlank()) {
+                                dragState = null
+                                return@OutlineRow
+                            }
                             val current = dragState ?: return@OutlineRow
                             if (current.sourceId != node.id) return@OutlineRow
                             val nextY = current.pointerYInList + delta.y
@@ -378,7 +410,12 @@ fun OutlinerEditorView(
                         onEndDrag = { commit ->
                             val active = dragState
                             dragState = null
-                            if (commit && active != null && active.sourceId == node.id) {
+                            if (commit &&
+                                !readOnly &&
+                                currentSearchQuery.isBlank() &&
+                                active != null &&
+                                active.sourceId == node.id
+                            ) {
                                 if (controller.dragMove(
                                         sourceId = active.sourceId,
                                         targetVisibleIndex = active.targetVisibleIndex,
@@ -459,12 +496,18 @@ fun OutlinerEditorView(
                     (activeNoteNodeId == focusedNode.id || focusedNode.note.isNotEmpty()),
                 onToggleNote = { nodeId ->
                     val current = findOutlineNode(state.doc.roots, nodeId)
-                    if (activeNoteNodeId == nodeId && current?.note.isNullOrEmpty()) {
+                    if (activeNoteNodeId == nodeId) {
                         activeNoteNodeId = null
                         pendingNoteFocusNodeId = null
+                        pendingFocusNodeId = nodeId
                     } else {
                         activeNoteNodeId = nodeId
                         pendingNoteFocusNodeId = nodeId
+                        lastObservedFocusId = nodeId
+                        pendingFocusNodeId = null
+                        if (state.focusedNodeId != nodeId && current != null) {
+                            controller.focusNode(nodeId, current.text.length, current.text.length)
+                        }
                     }
                 },
                 onHideKeyboard = {
@@ -543,6 +586,7 @@ private fun OutlineRow(
     controller: OutlineController,
     state: OutlineState,
     readOnly: Boolean,
+    isSearchFiltering: Boolean,
     isActiveSearchMatch: Boolean,
     isBeingDragged: Boolean,
     inlineStyles: OutlineInlineStyles,
@@ -555,6 +599,7 @@ private fun OutlineRow(
     pendingNoteFocus: Boolean,
     onConsumeNoteFocus: (String) -> Unit,
     onRequestNoteEdit: (String) -> Unit,
+    onNoteFocusGain: (String) -> Unit,
     onNoteBlur: (String, String) -> Unit,
     onContentMutated: () -> Unit,
     onSwitchToRichTextForRawBlock: () -> Unit,
@@ -566,7 +611,7 @@ private fun OutlineRow(
     val colorScheme = MaterialTheme.colorScheme
     val guideColor = colorScheme.outlineVariant.copy(alpha = 0.45f)
     val isFocusedNode = !readOnly && state.focusedNodeId == node.id && node.rawBlock == null
-    val canDrag = !readOnly && node.id != state.zoomedRootId
+    val canDrag = !readOnly && !isSearchFiltering && node.id != state.zoomedRootId
 
     val rowBg = when {
         isActiveSearchMatch -> colorScheme.primaryContainer.copy(alpha = 0.48f)
@@ -623,7 +668,7 @@ private fun OutlineRow(
                     .width(DRAG_HANDLE_WIDTH_DP)
                     .height(prefixHeight)
                     .onGloballyPositioned { handleCoords = it }
-                    .pointerInput(node.id, readOnly) {
+                    .pointerInput(node.id, readOnly, canDrag) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { offset -> onStartDrag(handleCoords, offset) },
                             onDrag = { change, dragAmount ->
@@ -833,6 +878,7 @@ private fun OutlineRow(
                         noteFont = noteFont,
                         onConsumeFocus = { onConsumeNoteFocus(node.id) },
                         onRequestEdit = { onRequestNoteEdit(node.id) },
+                        onFocusGain = { onNoteFocusGain(node.id) },
                         onBlur = { currentNote -> onNoteBlur(node.id, currentNote) },
                         onContentMutated = onContentMutated,
                     )
@@ -994,6 +1040,7 @@ private fun OutlineSubNoteBlock(
     noteFont: FontFamily?,
     onConsumeFocus: () -> Unit,
     onRequestEdit: () -> Unit,
+    onFocusGain: () -> Unit,
     onBlur: (String) -> Unit,
     onContentMutated: () -> Unit,
 ) {
@@ -1071,6 +1118,7 @@ private fun OutlineSubNoteBlock(
             .onFocusChanged { focusState ->
                 if (focusState.isFocused) {
                     everFocused = true
+                    onFocusGain()
                 } else if (everFocused) {
                     val current = noteFieldState.text.toString()
                     if (current != latestNote) {

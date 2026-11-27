@@ -159,4 +159,32 @@ class MindMapLayoutTest {
         assertTrue(8192f * portraitScale <= 4096.5f)
         assertTrue(MindMapExporter.computeExportScale(0f, 0f) > 0f)
     }
+
+    @Test
+    fun exporterTextBoundsNeverTruncateTightFractionalBoxes() {
+        val fractionalMeasure: (String, String, Int, Boolean) -> MindMapTextSize = { title, _, _, _ ->
+            // Simulate a tight fractional single-line width/height such as 98.4dp x 21.6dp
+            MindMapTextSize(
+                width = if (title == "紧致标题") 98.4f else 120.7f,
+                height = 21.6f,
+            )
+        }
+        var seq = 0
+        val doc = OutlineMarkdownCodec.parse("- [ ] 紧致标题\n  - 子节点") { "t_${++seq}" }
+        val collapsedDoc = OutlineDocument(doc.roots.map { it.copy(collapsed = true) })
+        val scene = MindMapLayout.compute("根节点", collapsedDoc, measureText = fractionalMeasure)
+
+        val tightNode = scene.nodes.first { it.title == "紧致标题" }
+        val availW = MindMapExporter.availableTextWidth(tightNode)
+        val availH = MindMapExporter.availableTextHeight(tightNode)
+        assertTrue("Expected availableTextWidth ($availW) >= 99 to avoid line-wrap", availW >= 99)
+        assertTrue("Expected availableTextHeight ($availH) >= 21.59", availH >= 21.6f - 0.001f)
+
+        val ceiledScene = MindMapLayout.compute("根节点", collapsedDoc) { _, _, _, _ ->
+            MindMapTextSize(width = 99f, height = 22f)
+        }
+        val ceiledNode = ceiledScene.nodes.first { it.title == "紧致标题" }
+        assertEquals(99, MindMapExporter.availableTextWidth(ceiledNode))
+        assertEquals(22f, MindMapExporter.availableTextHeight(ceiledNode), 0.001f)
+    }
 }

@@ -1,5 +1,6 @@
 package com.nullptr.evernotes.outliner
 
+import android.graphics.Typeface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -65,6 +66,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -84,7 +86,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
+import kotlin.math.ceil
 
 private data class MindMapMeasureKey(
     val title: String,
@@ -124,8 +126,14 @@ fun MindMapView(
     val colorScheme = MaterialTheme.colorScheme
     val isDark = LocalDarkTheme.current
     val noteFont = LocalNoteFontFamily.current
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    val resolvedTypefaceState = remember(fontFamilyResolver, noteFont) {
+        noteFont?.let { fontFamilyResolver.resolve(fontFamily = it) }
+    }
+    val resolvedTypeface = resolvedTypefaceState?.value as? Typeface
     val density = LocalDensity.current
     val densityPx = density.density
+    val fontScale = density.fontScale
     val textMeasurer = rememberTextMeasurer()
     val scope = rememberCoroutineScope()
 
@@ -150,7 +158,7 @@ fun MindMapView(
     var isExporting by remember { mutableStateOf(false) }
 
     val maxTextWidthPx = remember(densityPx) {
-        (220f * densityPx).roundToInt().coerceAtLeast(100)
+        ceil(220f * densityPx).toInt().coerceAtLeast(100)
     }
     val noteGapPx = remember(densityPx) { 4f * densityPx }
 
@@ -163,6 +171,7 @@ fun MindMapView(
         inlineStyles,
         noteFont,
         densityPx,
+        fontScale,
     ) {
         val textLayouts = HashMap<MindMapMeasureKey, MindMapMeasuredText>()
         val computedScene = MindMapLayout.compute(
@@ -185,7 +194,7 @@ fun MindMapView(
                 val titleStyle = TextStyle(
                     fontFamily = noteFont,
                     fontSize = titleSizeSp,
-                    fontWeight = if (isRoot || headingLevel in 1..3) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (isRoot || headingLevel in 1..3) FontWeight.Bold else FontWeight.Normal,
                 )
                 val titleLayout = textMeasurer.measure(
                     text = annotatedTitle,
@@ -210,14 +219,18 @@ fun MindMapView(
                 }
                 MindMapMeasuredText(titleLayout, noteLayout, noteGapPx)
             }
-            val measuredW = maxOf(
-                cached.titleLayout.size.width,
-                cached.noteLayout?.size?.width ?: 0,
-            ) / densityPx
-            val measuredH = (
-                cached.titleLayout.size.height +
-                    if (cached.noteLayout != null) noteGapPx + cached.noteLayout.size.height else 0f
-                ) / densityPx
+            val measuredW = ceil(
+                maxOf(
+                    cached.titleLayout.size.width,
+                    cached.noteLayout?.size?.width ?: 0,
+                ) / densityPx,
+            )
+            val measuredH = ceil(
+                (
+                    cached.titleLayout.size.height +
+                        if (cached.noteLayout != null) noteGapPx + cached.noteLayout.size.height else 0f
+                    ) / densityPx,
+            )
             MindMapTextSize(measuredW, measuredH)
         }
 
@@ -650,12 +663,24 @@ fun MindMapView(
                 onExportPng = {
                     if (isExporting) return@MindMapControlPill
                     isExporting = true
+                    val exportScene = scene
+                    val exportPalette = palette
+                    val exportTitle = rootTitle
+                    val exportFontScale = fontScale
+                    val exportTypeface = resolvedTypeface
                     scope.launch {
                         try {
                             val file = withContext(Dispatchers.IO) {
-                                MindMapExporter.exportPng(context, scene, palette, rootTitle)
+                                MindMapExporter.exportPng(
+                                    context = context,
+                                    scene = exportScene,
+                                    palette = exportPalette,
+                                    title = exportTitle,
+                                    fontScale = exportFontScale,
+                                    baseTypeface = exportTypeface,
+                                )
                             }
-                            MindMapExporter.sharePng(context, file, rootTitle)
+                            MindMapExporter.sharePng(context, file, exportTitle)
                         } catch (t: Throwable) {
                             if (t is CancellationException) throw t
                             onExportError(t.message ?: "导出思维导图 PNG 失败")

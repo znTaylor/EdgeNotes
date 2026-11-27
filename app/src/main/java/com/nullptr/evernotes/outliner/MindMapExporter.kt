@@ -30,7 +30,6 @@ import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.ceil
-import kotlin.math.roundToInt
 
 /**
  * ARGB color palette shared between [MindMapView] and offscreen PNG export in [MindMapExporter].
@@ -86,11 +85,14 @@ object MindMapExporter {
      * Renders [scene] onto an offscreen [Bitmap] and writes a PNG file into
      * `File(context.cacheDir, "shared_resources")`.
      */
+    @JvmOverloads
     fun exportPng(
         context: Context,
         scene: MindMapScene,
         palette: MindMapColorPalette,
         title: String,
+        fontScale: Float = 1f,
+        baseTypeface: Typeface? = null,
     ): File {
         val dir = File(context.cacheDir, "shared_resources").apply { mkdirs() }
         val baseName = ResourceDocumentCodec.sanitizeFilename(title)
@@ -108,7 +110,7 @@ object MindMapExporter {
             canvas.drawColor(palette.backgroundColor)
             canvas.save()
             canvas.scale(scale, scale)
-            drawScene(canvas, scene, palette)
+            drawScene(canvas, scene, palette, fontScale, baseTypeface)
             canvas.restore()
 
             FileOutputStream(file).use { out ->
@@ -120,6 +122,41 @@ object MindMapExporter {
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private data class NodeTextSlots(
+        val hPad: Float,
+        val vPad: Float,
+        val taskOffset: Float,
+        val badgeWidth: Float,
+    )
+
+    private fun computeTextSlots(box: MindMapNodeBox): NodeTextSlots {
+        val hPad = if (box.isRoot) MindMapMetrics.ROOT_PAD_X else MindMapMetrics.CARD_PAD_X
+        val vPad = if (box.isRoot) MindMapMetrics.ROOT_PAD_Y else MindMapMetrics.CARD_PAD_Y
+        val taskOffset = if (!box.isRoot && box.taskState != OutlineTaskState.None) {
+            MindMapMetrics.TASK_SLOT_WIDTH
+        } else {
+            0f
+        }
+        val badgeWidth = if (!box.isRoot && box.collapsed && box.hiddenDescendantCount > 0) {
+            MindMapMetrics.collapseBadgeSlotWidth(box.hiddenDescendantCount)
+        } else {
+            0f
+        }
+        return NodeTextSlots(hPad, vPad, taskOffset, badgeWidth)
+    }
+
+    internal fun availableTextWidth(box: MindMapNodeBox): Int {
+        val slots = computeTextSlots(box)
+        return ceil(
+            (box.width - slots.hPad * 2f - slots.taskOffset - slots.badgeWidth).coerceAtLeast(1f),
+        ).toInt()
+    }
+
+    internal fun availableTextHeight(box: MindMapNodeBox): Float {
+        val slots = computeTextSlots(box)
+        return (box.height - slots.vPad * 2f).coerceAtLeast(1f)
     }
 
     /**
@@ -162,7 +199,12 @@ object MindMapExporter {
         canvas: Canvas,
         scene: MindMapScene,
         palette: MindMapColorPalette,
+        fontScale: Float,
+        baseTypeface: Typeface?,
     ) {
+        val effectiveFontScale = if (fontScale.isFinite() && fontScale > 0f) fontScale else 1f
+        val regularTypeface = baseTypeface ?: Typeface.DEFAULT
+        val boldTypeface = Typeface.create(regularTypeface, Typeface.BOLD)
         val nodesById = scene.nodes.associateBy { it.nodeId }
         val inlineStyles = OutlineInlineStyles(
             highlightBgArgb = ColorUtils.setAlphaComponent(palette.rootFillColor, 64).toLong() and 0xFFFFFFFFL,
@@ -196,10 +238,12 @@ object MindMapExporter {
             strokeJoin = Paint.Join.ROUND
         }
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
-        val notePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        val notePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = regularTypeface
+        }
         val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 10.5f
-            typeface = Typeface.DEFAULT_BOLD
+            textSize = (10.5f * effectiveFontScale).coerceAtMost(13f)
+            typeface = boldTypeface
         }
         val cardRect = RectF()
         val accentRect = RectF()
@@ -231,15 +275,12 @@ object MindMapExporter {
                 canvas.drawRoundRect(accentRect, 1.5f, 1.5f, fillPaint)
             }
 
-            val hPad = if (box.isRoot) MindMapMetrics.ROOT_PAD_X else MindMapMetrics.CARD_PAD_X
-            val hasTask = !box.isRoot && box.taskState != OutlineTaskState.None
-            val taskOffset = if (hasTask) MindMapMetrics.TASK_SLOT_WIDTH else 0f
-            val hasBadge = !box.isRoot && box.collapsed && box.hiddenDescendantCount > 0
-            val badgeWidth = if (hasBadge) {
-                MindMapMetrics.collapseBadgeSlotWidth(box.hiddenDescendantCount)
-            } else {
-                0f
-            }
+            val slots = computeTextSlots(box)
+            val hPad = slots.hPad
+            val hasTask = slots.taskOffset > 0f
+            val taskOffset = slots.taskOffset
+            val hasBadge = slots.badgeWidth > 0f
+            val badgeWidth = slots.badgeWidth
 
             if (hasTask) {
                 val cbSize = 14f
@@ -263,9 +304,8 @@ object MindMapExporter {
                 }
             }
 
-            val availTextWidth = (box.width - hPad * 2f - taskOffset - badgeWidth)
-                .roundToInt()
-                .coerceAtLeast(1)
+            val availTextWidth = availableTextWidth(box)
+            val maxTextHeight = availableTextHeight(box)
 
             val rawTitle = box.title.ifBlank { if (box.isRoot) "中心主题" else "空白节点" }
             val isChecked = !box.isRoot && box.taskState == OutlineTaskState.Checked
@@ -276,7 +316,7 @@ object MindMapExporter {
                 else -> palette.titleTextColor
             }
             titlePaint.color = baseTitleColor
-            titlePaint.textSize = when {
+            val baseTitleSp = when {
                 box.isRoot -> 16f
                 box.headingLevel == 1 -> 15.5f
                 box.headingLevel == 2 -> 14.5f
@@ -284,43 +324,62 @@ object MindMapExporter {
                 else -> 13.5f
             }
             titlePaint.typeface = if (box.isRoot || box.headingLevel in 1..3) {
-                Typeface.DEFAULT_BOLD
+                boldTypeface
             } else {
-                Typeface.DEFAULT
+                regularTypeface
             }
             titlePaint.isStrikeThruText = isChecked
 
-            val titleSpanned = toSpannable(OutlineInlineFormatter.formatReadOnly(rawTitle, inlineStyles))
-            val titleLayout = StaticLayout.Builder
-                .obtain(titleSpanned, 0, titleSpanned.length, titlePaint, availTextWidth)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setIncludePad(false)
-                .build()
+            notePaint.color = if (box.isRoot) {
+                ColorUtils.setAlphaComponent(palette.rootTextColor, 210)
+            } else {
+                palette.secondaryTextColor
+            }
 
-            val noteLayout = if (box.notePreview.isNotBlank()) {
-                notePaint.color = if (box.isRoot) {
-                    ColorUtils.setAlphaComponent(palette.rootTextColor, 210)
-                } else {
-                    palette.secondaryTextColor
-                }
-                notePaint.textSize = 11.5f
-                StaticLayout.Builder
+            val titleSpanned = toSpannable(OutlineInlineFormatter.formatReadOnly(rawTitle, inlineStyles))
+
+            fun buildTitle(fitScale: Float): StaticLayout {
+                titlePaint.textSize = baseTitleSp * effectiveFontScale * fitScale
+                return StaticLayout.Builder
+                    .obtain(titleSpanned, 0, titleSpanned.length, titlePaint, availTextWidth)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setIncludePad(false)
+                    .build()
+            }
+
+            fun buildNote(fitScale: Float): StaticLayout? {
+                if (box.notePreview.isBlank()) return null
+                notePaint.textSize = 11.5f * effectiveFontScale * fitScale
+                return StaticLayout.Builder
                     .obtain(box.notePreview, 0, box.notePreview.length, notePaint, availTextWidth)
                     .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                     .setMaxLines(2)
                     .setEllipsize(TextUtils.TruncateAt.END)
                     .setIncludePad(false)
                     .build()
-            } else {
-                null
             }
 
-            val noteGap = if (noteLayout != null) 4f else 0f
-            val totalTextHeight = titleLayout.height + noteGap + (noteLayout?.height ?: 0)
+            var fitScale = 1f
+            val minFitScale = 0.80f
+            var titleLayout = buildTitle(fitScale)
+            var noteLayout = buildNote(fitScale)
+            var noteGap = if (noteLayout != null) 4f * fitScale else 0f
+            var totalTextHeight = titleLayout.height + noteGap + (noteLayout?.height ?: 0)
+
+            // Guard against slight Skia TextMeasurer vs. Android StaticLayout metric drift.
+            while (totalTextHeight > maxTextHeight && fitScale > minFitScale) {
+                fitScale = (fitScale - 0.05f).coerceAtLeast(minFitScale)
+                titleLayout = buildTitle(fitScale)
+                noteLayout = buildNote(fitScale)
+                noteGap = if (noteLayout != null) 4f * fitScale else 0f
+                totalTextHeight = titleLayout.height + noteGap + (noteLayout?.height ?: 0)
+            }
+
             val textLeft = box.x + hPad + taskOffset
-            val textTop = box.y + (box.height - totalTextHeight) / 2f
+            val textTop = (box.y + (box.height - totalTextHeight) / 2f).coerceAtLeast(box.y + 2f)
 
             canvas.save()
+            canvas.clipRect(cardRect)
             canvas.translate(textLeft, textTop)
             titleLayout.draw(canvas)
             if (noteLayout != null) {

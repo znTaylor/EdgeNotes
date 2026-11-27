@@ -1,17 +1,186 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 108dp adaptive icon foreground: a note page with a folded corner and text lines. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Layered back sheet tilted subtly like Craft / Things stacked pages -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-7.5">
+        <path
+            android:fillColor="#1A04261B"
+            android:pathData="M41,33h20a8,8 0 0 1 8,8v28a8,8 0 0 1 -8,8H41a8,8 0 0 1 -8,-8V41a8,8 0 0 1 8,-8z" />
+        <path android:pathData="M41,31h20a8,8 0 0 1 8,8v28a8,8 0 0 1 -8,8H41a8,8 0 0 1 -8,-8V39a8,8 0 0 1 8,-8z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="51"
+                    android:endY="75"
+                    android:startX="51"
+                    android:startY="31"
+                    android:type="linear">
+                    <item
+                        android:color="#B8E8FBF2"
+                        android:offset="0.0" />
+                    <item
+                        android:color="#78A7E9CE"
+                        android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+
+    <!-- Front main note card soft elevation shadows -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M36,30h26l12,12v34a4,4 0,0 1,-4 4H36a4,4 0,0 1,-4 -4V34a4,4 0,0 1,4 -4z" />
+        android:fillColor="#2604251B"
+        android:pathData="M41,31H61L72,42V72A7,7 0 0 1 65,79H41A7,7 0 0 1 34,72V38A7,7 0 0 1 41,31Z" />
     <path
-        android:fillColor="#B9F0D6"
-        android:pathData="M62,30v8a4,4 0,0 0,4 4h8z" />
+        android:fillColor="#1C031D15"
+        android:pathData="M41,29.5H61L72,40.5V70.5A7,7 0 0 1 65,77.5H41A7,7 0 0 1 34,70.5V36.5A7,7 0 0 1 41,29.5Z" />
+
+    <!-- Front main note card (folded dog-ear top-right) -->
+    <path android:pathData="M41,28H61L72,39V69A7,7 0 0 1 65,76H41A7,7 0 0 1 34,69V35A7,7 0 0 1 41,28Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="72"
+                android:endY="76"
+                android:startX="34"
+                android:startY="28"
+                android:type="linear">
+                <item
+                    android:color="#FFFFFFFF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFF7FDFB"
+                    android:offset="0.7" />
+                <item
+                    android:color="#FFEBF8F2"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Fold crease shadow and mint dog-ear flap -->
     <path
-        android:fillColor="#1A9E63"
-        android:pathData="M40,50h28v4H40zM40,59h28v4H40zM40,68h18v4H40z" />
+        android:fillColor="#18064E3B"
+        android:pathData="M61.6,38.4L72,39L72,42L63.5,39.8Z" />
+    <path android:pathData="M61,28V35.5A3.5,3.5 0 0 0 64.5,39H72Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="72"
+                android:endY="39"
+                android:startX="61"
+                android:startY="28"
+                android:type="linear">
+                <item
+                    android:color="#FFD9FAEB"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFA8EED0"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Title pill -->
+    <path android:pathData="M41.8,38.5H55.2A1.8,1.8 0 0 1 57,40.3A1.8,1.8 0 0 1 55.2,42.1H41.8A1.8,1.8 0 0 1 40,40.3A1.8,1.8 0 0 1 41.8,38.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="57"
+                android:endY="42.1"
+                android:startX="40"
+                android:startY="38.5"
+                android:type="linear">
+                <item
+                    android:color="#FF0F8C5F"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF20BF82"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Outliner vertical tree guide & grandchild L-branch -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M42.5,48.5V62.5Q42.5,64.5 44.5,64.5H45.8"
+        android:strokeColor="#FFBCEFD9"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.3" />
+
+    <!-- Outliner child row 1 -->
+    <path
+        android:fillColor="#FF109665"
+        android:pathData="M42.5,46.4A2.1,2.1 0 1 1 42.5,50.6A2.1,2.1 0 1 1 42.5,46.4Z" />
+    <path
+        android:fillColor="#FF3A5A4E"
+        android:pathData="M48.7,47H63.7A1.5,1.5 0 0 1 65.2,48.5A1.5,1.5 0 0 1 63.7,50H48.7A1.5,1.5 0 0 1 47.2,48.5A1.5,1.5 0 0 1 48.7,47Z" />
+
+    <!-- Outliner child row 2 -->
+    <path
+        android:fillColor="#FF109665"
+        android:pathData="M42.5,54.4A2.1,2.1 0 1 1 42.5,58.6A2.1,2.1 0 1 1 42.5,54.4Z" />
+    <path
+        android:fillColor="#FF6B8C80"
+        android:pathData="M48.7,55H58.3A1.5,1.5 0 0 1 59.8,56.5A1.5,1.5 0 0 1 58.3,58H48.7A1.5,1.5 0 0 1 47.2,56.5A1.5,1.5 0 0 1 48.7,55Z" />
+
+    <!-- Indented grandchild row 3 -->
+    <path
+        android:fillColor="#FF2BC48A"
+        android:pathData="M47.5,62.8A1.7,1.7 0 1 1 47.5,66.2A1.7,1.7 0 1 1 47.5,62.8Z" />
+    <path
+        android:fillColor="#FF9BB8AD"
+        android:pathData="M52.8,63.2H57.5A1.3,1.3 0 0 1 58.8,64.5A1.3,1.3 0 0 1 57.5,65.8H52.8A1.3,1.3 0 0 1 51.5,64.5A1.3,1.3 0 0 1 52.8,63.2Z" />
+
+    <!-- Floating AI Sparkle badge (inside safe zone r<=33) -->
+    <path
+        android:fillColor="#2804251B"
+        android:pathData="M70,61.5A9.5,9.5 0 1 1 70,80.5A9.5,9.5 0 1 1 70,61.5Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M70,59.2A9.8,9.8 0 1 1 70,78.8A9.8,9.8 0 1 1 70,59.2Z" />
+    <path android:pathData="M70,60.8A8.2,8.2 0 1 1 70,77.2A8.2,8.2 0 1 1 70,60.8Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="76"
+                android:endY="75"
+                android:startX="64"
+                android:startY="63"
+                android:type="linear">
+                <item
+                    android:color="#FF19B87B"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF09573D"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Primary 4-point AI star + micro companion sparkle -->
+    <path android:pathData="M69.4,64.4Q69.7,68.9 74.2,69.2Q69.7,69.5 69.4,74.0Q69.1,69.5 64.6,69.2Q69.1,68.9 69.4,64.4Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="74"
+                android:endY="74"
+                android:startX="65"
+                android:startY="64"
+                android:type="linear">
+                <item
+                    android:color="#FFFFFFFF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFFEF3C7"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FFFEF9C3"
+        android:pathData="M73.8,63.6Q73.95,65.05 75.4,65.2Q73.95,65.35 73.8,66.8Q73.65,65.35 72.2,65.2Q73.65,65.05 73.8,63.6Z" />
+
 </vector>

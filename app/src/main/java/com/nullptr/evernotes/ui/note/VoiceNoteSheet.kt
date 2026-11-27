@@ -31,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -55,6 +54,7 @@ import androidx.core.content.ContextCompat
 import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.ui.common.ModernTextField
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -285,12 +285,10 @@ fun VoiceNoteSheet(
                 }
 
                 VoicePhase.Ready -> {
-                    OutlinedTextField(
+                    ModernTextField(
                         value = transcript,
                         onValueChange = { transcript = it },
-                        label = {
-                            Text(if (usedRelay) "转写结果（经中继，可编辑）" else "转写结果（可编辑）")
-                        },
+                        label = if (usedRelay) "转写结果（经中继，可编辑）" else "转写结果（可编辑）",
                         minLines = 3,
                         maxLines = 8,
                         modifier = Modifier.fillMaxWidth(),

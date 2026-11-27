@@ -30,7 +30,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +52,7 @@ import com.nullptr.evernotes.data.ai.SpeechTranscriptionService
 import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
+import com.nullptr.evernotes.ui.common.ModernTextField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -255,10 +255,10 @@ fun ResourceActionSheet(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    OutlinedTextField(
+                    ModernTextField(
                         value = filenameInput,
                         onValueChange = { filenameInput = it },
-                        label = { Text("文件名") },
+                        label = "文件名",
                         singleLine = true,
                         enabled = busyMessage == null,
                         modifier = Modifier.fillMaxWidth(),

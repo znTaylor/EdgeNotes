@@ -30,7 +30,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,6 +55,7 @@ import com.nullptr.evernotes.data.api.AiPromptCreateBody
 import com.nullptr.evernotes.data.api.AiPromptTemplate
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.ui.common.ModernTextField
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
@@ -216,24 +216,24 @@ fun AiPromptsManagerDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 ) {
-                    OutlinedTextField(
+                    ModernTextField(
                         value = name,
                         onValueChange = { name = it.take(80) },
-                        label = { Text("名称") },
+                        label = "名称",
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    ModernTextField(
                         value = desc,
                         onValueChange = { desc = it.take(200) },
-                        label = { Text("简短说明（可选）") },
+                        label = "简短说明（可选）",
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    ModernTextField(
                         value = instruction,
                         onValueChange = { instruction = it.take(2000) },
-                        label = { Text("AI 指令") },
+                        label = "AI 指令",
                         minLines = 3,
                         maxLines = 6,
                         modifier = Modifier.fillMaxWidth(),

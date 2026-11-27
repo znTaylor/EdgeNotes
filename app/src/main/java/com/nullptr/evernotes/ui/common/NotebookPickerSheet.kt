@@ -20,14 +20,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -106,21 +104,10 @@ fun NotebookPickerSheet(
                 }
             }
 
-            OutlinedTextField(
+            ModernSearchField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = { Text("搜索笔记本") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = if (search.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { search = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "清空")
-                        }
-                    }
-                } else {
-                    null
-                },
-                singleLine = true,
+                placeholder = "搜索笔记本",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),

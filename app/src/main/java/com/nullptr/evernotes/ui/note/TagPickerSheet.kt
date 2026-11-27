@@ -31,7 +31,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -50,6 +49,7 @@ import com.nullptr.evernotes.data.MemoTags
 import com.nullptr.evernotes.data.api.AiTagSuggestion
 import com.nullptr.evernotes.data.api.TagSummary
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.ui.common.ModernTextField
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -215,7 +215,7 @@ fun TagPickerSheet(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                OutlinedTextField(
+                ModernTextField(
                     value = input,
                     onValueChange = { next ->
                         if (next.endsWith(",") || next.endsWith("，") || next.endsWith("\n")) {
@@ -225,7 +225,7 @@ fun TagPickerSheet(
                             input = next
                         }
                     },
-                    placeholder = { Text("输入新标签，或筛选已有标签") },
+                    placeholder = "输入新标签，或筛选已有标签",
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { addFromInput() }),

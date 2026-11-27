@@ -8,8 +8,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,7 +58,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -67,6 +68,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -104,6 +106,9 @@ import com.nullptr.evernotes.editor.NoteEditorView
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
 import com.nullptr.evernotes.ui.common.ConflictResolutionDialog
+import com.nullptr.evernotes.ui.common.ModernBanner
+import com.nullptr.evernotes.ui.common.ModernSearchField
+import com.nullptr.evernotes.ui.common.ModernTextField
 import com.nullptr.evernotes.ui.common.NotebookPickerSheet
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
@@ -406,6 +411,9 @@ fun NoteScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
                 navigationIcon = {
                     IconButton(onClick = ::leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
                 },
@@ -526,16 +534,20 @@ fun NoteScreen(
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             if (showSearchBar) {
                 Surface(
-                    tonalElevation = 2.dp,
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                     ) {
-                        OutlinedTextField(
+                        ModernSearchField(
                             value = searchQuery,
                             onValueChange = { q ->
                                 searchQuery = q
@@ -547,25 +559,30 @@ fun NoteScreen(
                                     editorView?.search(q, 0)
                                 }
                             },
-                            placeholder = { Text("在笔记内查找…") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            placeholder = "在笔记内查找…",
                             modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (searchMatchCount > 0) "${searchMatchIndex + 1}/$searchMatchCount"
-                            else if (searchQuery.isNotBlank()) "0/0"
-                            else "",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (searchQuery.isNotBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Text(
+                                    text = if (searchMatchCount > 0) "${searchMatchIndex + 1}/$searchMatchCount" else "0/0",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
                         IconButton(
                             enabled = searchMatchCount > 0,
                             onClick = {
                                 val prev = (searchMatchIndex - 1 + searchMatchCount) % searchMatchCount
                                 editorView?.search(searchQuery, prev)
                             },
+                            modifier = Modifier.size(36.dp),
                         ) {
                             Icon(Icons.Default.KeyboardArrowUp, contentDescription = "上一个匹配")
                         }
@@ -575,10 +592,14 @@ fun NoteScreen(
                                 val next = (searchMatchIndex + 1) % searchMatchCount
                                 editorView?.search(searchQuery, next)
                             },
+                            modifier = Modifier.size(36.dp),
                         ) {
                             Icon(Icons.Default.KeyboardArrowDown, contentDescription = "下一个匹配")
                         }
-                        IconButton(onClick = ::toggleSearchBar) {
+                        IconButton(
+                            onClick = ::toggleSearchBar,
+                            modifier = Modifier.size(36.dp),
+                        ) {
                             Icon(Icons.Default.Close, contentDescription = "关闭查找")
                         }
                     }
@@ -586,54 +607,42 @@ fun NoteScreen(
             }
 
             if (outboxItem?.status == OutboxEntity.STATUS_CONFLICT) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth(),
+                ModernBanner(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.WarningAmber,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "该笔记与服务器版本存在同步冲突",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { showConflictDialog = true }) {
-                            Text("解决冲突")
-                        }
+                    Icon(
+                        Icons.Default.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "该笔记与服务器版本存在同步冲突",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { showConflictDialog = true }) {
+                        Text("解决冲突")
                     }
                 }
             }
             if (isTrashed) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth(),
+                ModernBanner(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            "这条笔记在回收站中",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = vm::restoreFromTrash) {
-                            Text("恢复")
-                        }
-                        TextButton(onClick = { confirmPermanentDelete = true }) {
-                            Text("彻底删除", color = MaterialTheme.colorScheme.error)
-                        }
+                    Text(
+                        "这条笔记在回收站中",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = vm::restoreFromTrash) {
+                        Text("恢复")
+                    }
+                    TextButton(onClick = { confirmPermanentDelete = true }) {
+                        Text("彻底删除", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -1005,17 +1014,17 @@ fun NoteScreen(
             onDismissRequest = { showSaveTemplateDialog = false },
             title = { Text("存为模板") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ModernTextField(
                         value = tplName,
                         onValueChange = { tplName = it },
-                        label = { Text("模板名称") },
+                        label = "模板名称",
                         singleLine = true,
                     )
-                    OutlinedTextField(
+                    ModernTextField(
                         value = tplDesc,
                         onValueChange = { tplDesc = it },
-                        label = { Text("描述（可选）") },
+                        label = "描述（可选）",
                         singleLine = true,
                     )
                 }
@@ -1179,23 +1188,47 @@ private fun NoteMetadataChips(
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
-        AssistChip(
-            enabled = enabled,
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
             onClick = onOpenNotebookPicker,
-            leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
-            label = { Text(notebookName) },
-        )
-        AssistChip(
             enabled = enabled,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(6.dp))
+                Text(notebookName, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = if (tags.isEmpty()) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
             onClick = onOpenTagPicker,
-            leadingIcon = { Icon(Icons.Default.Tag, contentDescription = null, modifier = Modifier.size(16.dp)) },
-            label = {
-                Text(
-                    if (tags.isEmpty()) "添加标签"
-                    else tags.joinToString(" ") { "#$it" },
+            enabled = enabled,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Icon(
+                    Icons.Default.Tag,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = if (tags.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                 )
-            },
-        )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (tags.isEmpty()) "添加标签" else tags.joinToString(" ") { "#$it" },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (tags.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
     }
 }
 

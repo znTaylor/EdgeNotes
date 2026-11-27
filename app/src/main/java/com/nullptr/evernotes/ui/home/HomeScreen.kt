@@ -1,11 +1,14 @@
 package com.nullptr.evernotes.ui.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,16 +67,14 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -87,15 +88,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.nullptr.evernotes.data.NotebookNode
 import com.nullptr.evernotes.data.api.Notebook
 import com.nullptr.evernotes.data.api.isInbox
 import com.nullptr.evernotes.data.db.MemoListRow
+import com.nullptr.evernotes.ui.common.ModernSearchField
+import com.nullptr.evernotes.ui.common.ModernTextField
 import com.nullptr.evernotes.ui.common.NotebookPickerSheet
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
@@ -248,6 +254,9 @@ fun HomeScreen(
                         )
                     } else {
                         TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background,
+                            ),
                             navigationIcon = {
                                 IconButton(onClick = { scope.launch { drawerState.open() } }) {
                                     Icon(Icons.Default.Menu, contentDescription = "打开菜单")
@@ -255,19 +264,20 @@ fun HomeScreen(
                             },
                             title = {
                                 if (searching) {
-                                    TextField(
+                                    ModernSearchField(
                                         value = query,
                                         onValueChange = { vm.query.value = it },
-                                        placeholder = { Text(if (inTrash) "在回收站中搜索" else "搜索标题、正文、标签") },
-                                        singleLine = true,
-                                        colors = TextFieldDefaults.colors(
-                                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                        ),
+                                        placeholder = if (inTrash) "在回收站中搜索…" else "搜索标题、正文、标签…",
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 } else {
-                                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        title,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             },
                             actions = {
@@ -338,7 +348,12 @@ fun HomeScreen(
             },
             floatingActionButton = {
                 if (!inTrash && !selectionMode) {
-                    FloatingActionButton(onClick = vm::createNote) {
+                    FloatingActionButton(
+                        onClick = vm::createNote,
+                        shape = RoundedCornerShape(18.dp),
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ) {
                         Icon(Icons.Default.Add, contentDescription = "新建笔记")
                     }
                 }
@@ -446,7 +461,12 @@ fun HomeScreen(
                     LaunchedEffect(firstId, memos.size, section, selectedTag) {
                         if (!userScrolledAway) listState.scrollToItem(0)
                     }
-                    LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 88.dp), modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 92.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
                         items(memos, key = { it.id }) { memo ->
                             val showNbName = selectedNotebookId == null
                             MemoRow(
@@ -472,7 +492,6 @@ fun HomeScreen(
                                 onRestore = { vm.restoreNote(memo.id) },
                                 onPermanentDelete = { vm.permanentDeleteNote(memo.id) },
                             )
-                            HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
                         }
                     }
                 }
@@ -495,7 +514,13 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("名称") })
+                    ModernTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        label = "名称",
+                        placeholder = "输入笔记本名称",
+                    )
                 }
             },
             confirmButton = {
@@ -516,7 +541,13 @@ fun HomeScreen(
             onDismissRequest = { renameNotebookTarget = null },
             title = { Text("重命名笔记本") },
             text = {
-                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("名称") })
+                ModernTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    label = "名称",
+                    placeholder = "输入笔记本名称",
+                )
             },
             confirmButton = {
                 TextButton(enabled = name.isNotBlank(), onClick = {
@@ -680,7 +711,7 @@ private fun EmptyState(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun MemoRow(
     memo: MemoListRow,
@@ -699,23 +730,36 @@ private fun MemoRow(
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmPermanentDelete by remember { mutableStateOf(false) }
+    val selectedActive = selectionMode && isSelected
     Box {
         Surface(
-            color = if (selectionMode && isSelected) {
+            shape = RoundedCornerShape(16.dp),
+            color = if (selectedActive) {
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
             } else {
-                Color.Transparent
+                MaterialTheme.colorScheme.surfaceContainerLow
             },
+            border = BorderStroke(
+                width = if (selectedActive) 1.5.dp else 0.6.dp,
+                color = if (selectedActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                },
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                ),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = onClick,
-                        onLongClick = onLongClick,
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
                 if (selectionMode) {
                     Checkbox(
@@ -728,7 +772,7 @@ private fun MemoRow(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (memo.isPinned && !inTrash) {
                             Icon(Icons.Default.PushPin, contentDescription = "置顶", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(5.dp))
                         }
                         Text(
                             displayTitle(memo.title),
@@ -740,6 +784,7 @@ private fun MemoRow(
                             modifier = Modifier.weight(1f),
                         )
                         if (memo.hasPending) {
+                            Spacer(Modifier.width(4.dp))
                             Icon(Icons.Default.CloudOff, contentDescription = "未同步", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.outline)
                         }
                         if (!selectionMode) {
@@ -749,28 +794,67 @@ private fun MemoRow(
                         }
                     }
                     if (memo.excerpt.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(5.dp))
                         Text(
                             memo.excerpt,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
                             fontFamily = LocalNoteFontFamily.current,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(10.dp))
                     val timeText = if (inTrash) {
                         "删除于 ${formatRelative(memo.deletedAt ?: memo.updatedAt)}"
                     } else {
                         formatRelative(memo.updatedAt)
                     }
-                    val meta = listOfNotNull(
-                        timeText,
-                        notebookName,
-                        memo.tagsText.takeIf { it.isNotBlank() }?.split(" ")?.joinToString(" ") { "#$it" },
-                    ).filter { it.isNotBlank() }.joinToString(" · ")
-                    Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                    val tagList = memo.tagsText.takeIf { it.isNotBlank() }?.split(" ")?.filter { it.isNotBlank() }.orEmpty()
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (timeText.isNotEmpty()) {
+                            Text(timeText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                        }
+                        notebookName?.takeIf { it.isNotBlank() }?.let { nb ->
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Text(
+                                    text = nb,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        tagList.take(3).forEach { tag ->
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            ) {
+                                Text(
+                                    text = "#$tag",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        if (tagList.size > 3) {
+                            Text(
+                                text = "+${tagList.size - 3}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+                        }
+                    }
                 }
             }
         }

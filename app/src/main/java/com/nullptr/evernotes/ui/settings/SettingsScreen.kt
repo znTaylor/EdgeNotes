@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,7 +24,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -39,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -61,6 +62,7 @@ import com.nullptr.evernotes.data.db.OutboxEntity
 import com.nullptr.evernotes.data.sync.createPayload
 import com.nullptr.evernotes.data.sync.updatePayload
 import com.nullptr.evernotes.ui.common.ConflictResolutionDialog
+import com.nullptr.evernotes.ui.common.ModernGroupedSection
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
 import com.nullptr.evernotes.ui.note.AiPromptsManagerDialog
@@ -156,6 +158,9 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("设置") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
                 },
@@ -164,7 +169,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         ) {
             item {
@@ -228,7 +233,12 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     Line("待上传", if (outbox.isEmpty()) "无" else "${outbox.size} 条")
                     if (pendingResources > 0) Line("待上传附件", "$pendingResources 个")
                     sync.lastError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                    Button(onClick = vm::syncNow, enabled = !sync.running, modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = vm::syncNow,
+                        enabled = !sync.running,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Text(if (sync.running) "同步中…" else "立即同步")
                     }
                 }
@@ -298,10 +308,12 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     OutlinedButton(
                         enabled = session != null,
                         onClick = { showPromptsManager = true },
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("管理 AI 提示词模板") }
                     OutlinedButton(
                         onClick = { showSkillsManager = true },
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("管理 AI 技能库 (Skills / SKILL.md)") }
                 }
@@ -318,7 +330,11 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 }
             }
             item {
-                OutlinedButton(onClick = { confirmLogout = true }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { confirmLogout = true },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text("退出登录", color = MaterialTheme.colorScheme.error)
                 }
             }
@@ -369,13 +385,8 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            content()
-        }
-    }
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    ModernGroupedSection(title = title, content = content)
 }
 
 @Composable
@@ -480,8 +491,13 @@ private fun OutboxRow(
         OutboxEntity.STATUS_CONFLICT -> "冲突"
         else -> "失败"
     }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(displayTitle(title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Text(
                 "${if (item.kind == OutboxEntity.KIND_CREATE) "新建" else "修改"} · $status · 尝试 ${item.attemptCount} 次",
@@ -491,7 +507,7 @@ private fun OutboxRow(
             item.lastError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             Row(modifier = Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (isConflict) {
-                    Button(onClick = onResolveConflict) { Text("解决冲突") }
+                    Button(onClick = onResolveConflict, shape = RoundedCornerShape(12.dp)) { Text("解决冲突") }
                 }
                 TextButton(onClick = { confirm = true }) { Text("放弃此修改") }
             }

@@ -1,6 +1,8 @@
 package com.nullptr.evernotes.ui.login
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,9 +13,14 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -21,8 +28,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,10 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.foundation.text.input.clearText
-import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -46,6 +50,8 @@ import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.data.LoginResult
 import com.nullptr.evernotes.data.api.MfaChallenge
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.ui.common.ModernSecureTextField
+import com.nullptr.evernotes.ui.common.ModernTextField
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -124,114 +130,156 @@ fun LoginScreen(vm: LoginViewModel) {
     var showPassword by remember { mutableStateOf(false) }
     Scaffold { padding ->
         Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 20.dp, vertical = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Spacer(Modifier.height(24.dp))
-            Text("EdgeNotes", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            Text(
-                "连接你自己部署的 EdgeEver 服务",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(16.dp))
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                modifier = Modifier.size(64.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.EditNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("EdgeNotes", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    "连接你自己部署的 EdgeEver 服务",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             val mfa = vm.mfa
-            if (mfa == null) {
-                OutlinedTextField(
-                    value = vm.baseUrl,
-                    onValueChange = { vm.baseUrl = it },
-                    label = { Text("服务器地址") },
-                    placeholder = { Text("https://notes.example.com") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-                    supportingText = if (vm.baseUrl.trim().startsWith("http://", ignoreCase = true)) {
-                        { Text("http:// 不加密，密码和笔记可能被同一网络中的他人看到。建议使用 https://") }
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    if (mfa == null) {
+                        ModernTextField(
+                            value = vm.baseUrl,
+                            onValueChange = { vm.baseUrl = it },
+                            label = "服务器地址",
+                            placeholder = "https://notes.example.com",
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                            supportingText = if (vm.baseUrl.trim().startsWith("http://", ignoreCase = true)) {
+                                "http:// 不加密，密码和笔记可能被同一网络中的他人看到。建议使用 https://"
+                            } else null,
+                        )
+                        ModernTextField(
+                            value = vm.username,
+                            onValueChange = { vm.username = it },
+                            label = "用户名",
+                            placeholder = "admin",
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        )
+                        ModernSecureTextField(
+                            state = vm.password,
+                            label = "密码",
+                            placeholder = "输入登录密码",
+                            textObfuscationMode = if (showPassword) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                            onKeyboardAction = { vm.submit() },
+                            trailingIcon = {
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(
+                                        if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (showPassword) "隐藏密码" else "显示密码",
+                                    )
+                                }
+                            },
+                        )
                     } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = vm.username,
-                    onValueChange = { vm.username = it },
-                    label = { Text("用户名") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedSecureTextField(
-                    state = vm.password,
-                    label = { Text("密码") },
-                    textObfuscationMode = if (showPassword) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                    onKeyboardAction = { vm.submit() },
-                    trailingIcon = {
-                        IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(
-                                if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (showPassword) "隐藏密码" else "显示密码",
+                        Text("两步验证", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (vm.useRecoveryCode) "输入一个未使用过的恢复码。" else "输入身份验证器应用中的 6 位验证码。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ModernTextField(
+                            value = vm.code,
+                            onValueChange = { vm.code = it },
+                            label = if (vm.useRecoveryCode) "恢复码" else "6 位验证码",
+                            placeholder = if (vm.useRecoveryCode) "例如 XXXX-XXXX" else "000000",
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = if (vm.useRecoveryCode) KeyboardType.Ascii else KeyboardType.NumberPassword,
+                                imeAction = ImeAction.Done,
+                            ),
+                        )
+                        Row {
+                            TextButton(onClick = { vm.useRecoveryCode = !vm.useRecoveryCode; vm.code = "" }) {
+                                Text(if (vm.useRecoveryCode) "改用验证码" else "改用恢复码")
+                            }
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = vm::cancelMfa) { Text("返回") }
+                        }
+                    }
+
+                    vm.error?.let {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = it,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             )
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                Text("两步验证", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    if (vm.useRecoveryCode) "输入一个未使用过的恢复码。" else "输入身份验证器应用中的 6 位验证码。",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                OutlinedTextField(
-                    value = vm.code,
-                    onValueChange = { vm.code = it },
-                    label = { Text(if (vm.useRecoveryCode) "恢复码" else "验证码") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = if (vm.useRecoveryCode) KeyboardType.Ascii else KeyboardType.NumberPassword,
-                        imeAction = ImeAction.Done,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row {
-                    TextButton(onClick = { vm.useRecoveryCode = !vm.useRecoveryCode; vm.code = "" }) {
-                        Text(if (vm.useRecoveryCode) "改用验证码" else "改用恢复码")
                     }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = vm::cancelMfa) { Text("返回") }
+
+                    Button(
+                        onClick = vm::submit,
+                        enabled = !vm.busy,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                    ) {
+                        if (vm.busy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            Text(if (mfa == null) "登录" else "验证", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
 
-            vm.error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            }
-
-            Button(
-                onClick = vm::submit,
-                enabled = !vm.busy,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-            ) {
-                if (vm.busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    Text(if (mfa == null) "登录" else "验证")
-                }
-            }
-            Spacer(Modifier.height(8.dp))
             Text(
                 "管理员默认用户名为 admin。登录后笔记会缓存到本机，离线也能查看和编辑。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp),
             )
         }
     }

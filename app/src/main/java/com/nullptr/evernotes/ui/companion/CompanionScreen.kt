@@ -1,5 +1,6 @@
 package com.nullptr.evernotes.ui.companion
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,8 +24,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
@@ -42,7 +41,6 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -58,7 +56,6 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -67,6 +64,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -79,7 +77,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nullptr.evernotes.data.ai.AiSkill
@@ -90,6 +87,8 @@ import com.nullptr.evernotes.data.api.CompanionMemory
 import com.nullptr.evernotes.data.api.CompanionQuestion
 import com.nullptr.evernotes.data.api.CompanionToolCall
 import com.nullptr.evernotes.data.api.CompanionTurn
+import com.nullptr.evernotes.ui.common.ModernComposerBar
+import com.nullptr.evernotes.ui.common.ModernTextField
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
 import com.nullptr.evernotes.ui.note.AiMarkdownPreview
@@ -131,6 +130,9 @@ fun CompanionScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
                 },
@@ -347,16 +349,18 @@ fun CompanionScreen(
                 }
             }
 
-            HorizontalDivider()
-
             val slashSuggestions = remember(input, companionSkills, vm.isStreaming) {
                 if (vm.isStreaming) emptyList() else AiSkillEngine.filterSlashSuggestions(input, companionSkills)
             }
             if (slashSuggestions.isNotEmpty()) {
                 Surface(
-                    tonalElevation = 4.dp,
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    shadowElevation = 2.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                         .heightIn(max = 200.dp),
                 ) {
                     LazyColumn(modifier = Modifier.fillMaxWidth()) {
@@ -408,54 +412,29 @@ fun CompanionScreen(
                                     )
                                 }
                             }
-                            HorizontalDivider()
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            )
                         }
                     }
                 }
             }
 
             // Composer
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("问问你的笔记库，或输入 / 调用技能…") },
-                    maxLines = 4,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            if (input.isNotBlank() && !vm.isStreaming) {
-                                val text = input
-                                input = ""
-                                vm.sendMessage(text)
-                            }
-                        },
-                    ),
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(6.dp))
-                if (vm.isStreaming) {
-                    IconButton(onClick = vm::stopStreaming) {
-                        Icon(Icons.Default.Stop, contentDescription = "停止")
+            ModernComposerBar(
+                value = input,
+                onValueChange = { input = it },
+                placeholder = "问问你的笔记库，或输入 / 调用技能…",
+                onSend = {
+                    if (input.isNotBlank() && !vm.isStreaming) {
+                        val text = input
+                        input = ""
+                        vm.sendMessage(text)
                     }
-                } else {
-                    IconButton(
-                        enabled = input.isNotBlank(),
-                        onClick = {
-                            val text = input
-                            input = ""
-                            vm.sendMessage(text)
-                        },
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送")
-                    }
-                }
-            }
+                },
+                streaming = vm.isStreaming,
+                onStop = vm::stopStreaming,
+            )
         }
     }
 
@@ -588,14 +567,14 @@ private fun CompanionTurnCard(
         // User bubble
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.fillMaxWidth(0.85f),
             ) {
                 Text(
                     text = turn.message,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 )
             }
@@ -604,8 +583,9 @@ private fun CompanionTurnCard(
         // Process & Tool calls collapsible summary
         if (turn.tools.isNotEmpty() || turn.process.isNotBlank()) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { showProcess = !showProcess },
@@ -650,8 +630,9 @@ private fun CompanionTurnCard(
         // Assistant reply
         if (turn.response.isNotBlank()) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(14.dp)) {
@@ -707,8 +688,9 @@ private fun CompanionQuestionsCard(
     val textAnswers = remember(questions) { mutableStateMapOf<String, String>() }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -735,16 +717,18 @@ private fun CompanionQuestionsCard(
                         }
                     }
                 }
-                OutlinedTextField(
+                ModernTextField(
                     value = textAnswers[q.id].orEmpty(),
                     onValueChange = { textAnswers[q.id] = it },
-                    placeholder = { Text("补充说明（可选）") },
+                    placeholder = "补充说明（可选）",
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Button(onClick = {
+                Button(
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = {
                     val answers = questions.map { q ->
                         CompanionAnswer(
                             questionId = q.id,
@@ -776,14 +760,14 @@ private fun StreamingTurnCard(
         if (!userMessage.isNullOrBlank()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.fillMaxWidth(0.85f),
                 ) {
                     Text(
                         text = userMessage,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
@@ -791,8 +775,9 @@ private fun StreamingTurnCard(
         }
 
         Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -899,10 +884,10 @@ private fun CompanionMemoriesSheet(
         ) {
             Text("AI 伴侣长期记忆 (${memories.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                ModernTextField(
                     value = newMemory,
                     onValueChange = { newMemory = it.take(500) },
-                    placeholder = { Text("添加一条长期偏好或背景记忆…") },
+                    placeholder = "添加一条长期偏好或背景记忆…",
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -922,7 +907,12 @@ private fun CompanionMemoriesSheet(
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(memories, key = { it.id }) { mem ->
-                        Surface(shape = RoundedCornerShape(10.dp), tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

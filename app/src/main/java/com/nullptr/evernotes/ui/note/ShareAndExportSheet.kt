@@ -39,7 +39,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -63,6 +62,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.nullptr.evernotes.ui.common.ModernTextField
 import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.BuildConfig
 import com.nullptr.evernotes.data.api.MemoDetail
@@ -479,10 +479,10 @@ fun ShareAndExportSheet(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    OutlinedTextField(
+                                    ModernTextField(
                                         value = passwordInput,
                                         onValueChange = { passwordInput = it },
-                                        label = { Text("自定义密码（4-64位，留空可随机生成）") },
+                                        label = "自定义密码（4-64位，留空可随机生成）",
                                         singleLine = true,
                                         enabled = !mutatingShare,
                                         modifier = Modifier.weight(1f),
@@ -513,13 +513,11 @@ fun ShareAndExportSheet(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    OutlinedTextField(
+                                    ModernTextField(
                                         value = slugInput,
                                         onValueChange = { slugInput = it },
-                                        label = { Text("自定义短链（/share/xxx）") },
-                                        supportingText = if (!slugValid) {
-                                            { Text("需 3-40 位小写字母/数字/连字符，不能包含 --") }
-                                        } else null,
+                                        label = "自定义短链（/share/xxx）",
+                                        supportingText = if (!slugValid) "需 3-40 位小写字母/数字/连字符，不能包含 --" else null,
                                         isError = !slugValid,
                                         singleLine = true,
                                         enabled = !mutatingShare,

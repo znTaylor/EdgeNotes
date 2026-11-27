@@ -25,8 +25,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,7 +32,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
@@ -61,7 +58,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -85,7 +81,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nullptr.evernotes.AppContainer
@@ -104,6 +99,7 @@ import com.nullptr.evernotes.data.api.AiTagSuggestionsBody
 import com.nullptr.evernotes.data.api.ApiException
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.ui.common.ModernComposerBar
 import com.nullptr.evernotes.editor.AiEditorSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -549,8 +545,9 @@ fun AiAssistantSheet(
                 }
                 Box {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                         modifier = Modifier.clickable(enabled = selectableModels.isNotEmpty() && !switchingModel) {
                             modelMenuOpen = true
                         },
@@ -915,8 +912,9 @@ fun AiAssistantSheet(
                 when {
                     unconfigured -> {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            tonalElevation = 1.dp,
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(16.dp)
@@ -1167,81 +1165,67 @@ fun AiAssistantSheet(
                 }
             }
 
-            HorizontalDivider()
-
             // Bottom Sticky Prompt / Refine Bar
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                val refineTarget = activeDraft?.takeIf { !it.generating && it.text.isNotBlank() }
-                fun submitCustomPrompt() {
-                    val prompt = customInput.trim()
-                    if (prompt.isEmpty() || activeDraft?.generating == true) return
-                    customInput = ""
-                    if (refineTarget != null) {
-                        startGeneration(
-                            label = "微调：$prompt",
-                            action = "custom",
-                            instruction = prompt,
-                            allowsReplace = refineTarget.allowsReplace,
-                            sourceOverride = refineTarget.text,
-                            baseSourceForDiff = refineTarget.sourceText,
-                        )
-                    } else {
-                        startGeneration(
-                            label = "自定义：$prompt",
-                            action = "custom",
-                            instruction = prompt,
-                            allowsReplace = true,
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = customInput,
-                    onValueChange = { customInput = it },
-                    placeholder = {
-                        Text(
-                            if (refineTarget != null) "继续微调当前草稿，如：再精简一半…"
-                            else "输入自定义要求，如：整理成周报…",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { submitCustomPrompt() }),
-                    modifier = Modifier.weight(1f),
-                )
-                if (activeDraft != null && !activeDraft.generating) {
-                    IconButton(
-                        onClick = {
-                            startGeneration(
-                                label = activeDraft.label,
-                                action = activeDraft.action,
-                                promptId = activeDraft.promptId,
-                                targetLanguage = activeDraft.targetLanguage,
-                                tone = activeDraft.tone,
-                                instruction = activeDraft.instruction,
-                                activeSkill = activeDraft.activeSkill,
-                                allowsReplace = activeDraft.allowsReplace,
-                                sourceOverride = activeDraft.requestText,
-                                baseSourceForDiff = activeDraft.sourceText,
-                            )
-                        },
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "重新生成")
-                    }
-                }
-                IconButton(
-                    enabled = customInput.isNotBlank() && activeDraft?.generating != true,
-                    onClick = { submitCustomPrompt() },
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送指令")
+            val refineTarget = activeDraft?.takeIf { !it.generating && it.text.isNotBlank() }
+            fun submitCustomPrompt() {
+                val prompt = customInput.trim()
+                if (prompt.isEmpty() || activeDraft?.generating == true) return
+                customInput = ""
+                if (refineTarget != null) {
+                    startGeneration(
+                        label = "微调：$prompt",
+                        action = "custom",
+                        instruction = prompt,
+                        allowsReplace = refineTarget.allowsReplace,
+                        sourceOverride = refineTarget.text,
+                        baseSourceForDiff = refineTarget.sourceText,
+                    )
+                } else {
+                    startGeneration(
+                        label = "自定义：$prompt",
+                        action = "custom",
+                        instruction = prompt,
+                        allowsReplace = true,
+                    )
                 }
             }
+            ModernComposerBar(
+                value = customInput,
+                onValueChange = { customInput = it },
+                placeholder = if (refineTarget != null) "继续微调当前草稿，如：再精简一半…"
+                else "输入自定义要求，如：整理成周报…",
+                onSend = { submitCustomPrompt() },
+                streaming = activeDraft?.generating == true,
+                onStop = { stopGeneration() },
+                extraAction = if (activeDraft != null && !activeDraft.generating) {
+                    {
+                        IconButton(
+                            onClick = {
+                                startGeneration(
+                                    label = activeDraft.label,
+                                    action = activeDraft.action,
+                                    promptId = activeDraft.promptId,
+                                    targetLanguage = activeDraft.targetLanguage,
+                                    tone = activeDraft.tone,
+                                    instruction = activeDraft.instruction,
+                                    activeSkill = activeDraft.activeSkill,
+                                    allowsReplace = activeDraft.allowsReplace,
+                                    sourceOverride = activeDraft.requestText,
+                                    baseSourceForDiff = activeDraft.sourceText,
+                                )
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = "重新生成",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                } else null,
+            )
 
             // Apply Action Bar
             if (activeDraft != null && !activeDraft.generating && activeDraft.text.isNotBlank()) {

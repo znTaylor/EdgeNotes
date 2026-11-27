@@ -17,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -28,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nullptr.evernotes.data.MemoTags
 import com.nullptr.evernotes.data.api.TagSummary
+import com.nullptr.evernotes.ui.common.ModernSearchField
+import com.nullptr.evernotes.ui.common.ModernTextField
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,21 +102,10 @@ fun TagFilterSheet(
                 }
             }
 
-            OutlinedTextField(
+            ModernSearchField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = { Text("搜索标签") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = if (search.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { search = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "清空")
-                        }
-                    }
-                } else {
-                    null
-                },
-                singleLine = true,
+                placeholder = "搜索标签",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -232,11 +221,12 @@ fun TagFilterSheet(
             onDismissRequest = { renameTarget = null },
             title = { Text("重命名标签") },
             text = {
-                OutlinedTextField(
+                ModernTextField(
                     value = renameText,
                     onValueChange = { renameText = it },
-                    label = { Text("新标签名称") },
+                    label = "新标签名称",
                     singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {

@@ -45,7 +45,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,6 +62,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.nullptr.evernotes.ui.common.ModernTextField
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -423,10 +423,10 @@ fun ShareImportDialog(
 
                     Spacer(Modifier.height(10.dp))
 
-                    OutlinedTextField(
+                    ModernTextField(
                         value = title,
                         onValueChange = { title = it.take(160) },
-                        label = { Text("标题") },
+                        label = "标题",
                         singleLine = true,
                         enabled = !saving,
                         modifier = Modifier.fillMaxWidth(),
@@ -455,10 +455,10 @@ fun ShareImportDialog(
 
                     Spacer(Modifier.height(12.dp))
 
-                    OutlinedTextField(
+                    ModernTextField(
                         value = bodyMarkdown,
                         onValueChange = { bodyMarkdown = it },
-                        label = { Text("正文 (Markdown)") },
+                        label = "正文 (Markdown)",
                         enabled = !saving,
                         minLines = 8,
                         modifier = Modifier.fillMaxWidth(),

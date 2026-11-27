@@ -41,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -63,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.nullptr.evernotes.ui.common.ModernTextField
 import com.nullptr.evernotes.data.ai.AiSkill
 import com.nullptr.evernotes.data.ai.AiSkillMarkdownCodec
 import com.nullptr.evernotes.data.ai.AiSkillsStore
@@ -399,25 +399,25 @@ private fun SkillEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
+                ModernTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("技能名称") },
+                    label = "技能名称",
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                ModernTextField(
                     value = slug,
                     onValueChange = { slug = it },
-                    label = { Text("斜杠命令 (/slug，可选)") },
-                    placeholder = { Text("例如 weekly-review") },
+                    label = "斜杠命令 (/slug，可选)",
+                    placeholder = "例如 weekly-review",
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                ModernTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("一句话说明") },
+                    label = "一句话说明",
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -431,18 +431,18 @@ private fun SkillEditorDialog(
                         )
                     }
                 }
-                OutlinedTextField(
+                ModernTextField(
                     value = defaultPrompt,
                     onValueChange = { defaultPrompt = it },
-                    label = { Text("快捷触发默认问句（可选）") },
-                    placeholder = { Text("直接发 /命令 无参数时自动填入") },
+                    label = "快捷触发默认问句（可选）",
+                    placeholder = "直接发 /命令 无参数时自动填入",
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                ModernTextField(
                     value = instructions,
                     onValueChange = { instructions = it },
-                    label = { Text("技能指令正文（Markdown 规范 / 工作流）") },
+                    label = "技能指令正文（Markdown 规范 / 工作流）",
                     minLines = 5,
                     maxLines = 12,
                     modifier = Modifier.fillMaxWidth(),
@@ -521,10 +521,10 @@ private fun SkillImportMarkdownDialog(
                         Text("填入示例")
                     }
                 }
-                OutlinedTextField(
+                ModernTextField(
                     value = rawMarkdown,
                     onValueChange = { rawMarkdown = it; parseError = null },
-                    label = { Text("粘贴 SKILL.md 全文（支持 YAML Frontmatter）") },
+                    label = "粘贴 SKILL.md 全文（支持 YAML Frontmatter）",
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     minLines = 7,
                     maxLines = 14,

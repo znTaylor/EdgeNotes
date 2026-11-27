@@ -1,0 +1,801 @@
+package com.nullptr.evernotes.ui.companion
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.nullptr.evernotes.data.api.CompanionAction
+import com.nullptr.evernotes.data.api.CompanionAnswer
+import com.nullptr.evernotes.data.api.CompanionMemory
+import com.nullptr.evernotes.data.api.CompanionQuestion
+import com.nullptr.evernotes.data.api.CompanionToolCall
+import com.nullptr.evernotes.data.api.CompanionTurn
+import com.nullptr.evernotes.ui.common.displayTitle
+import com.nullptr.evernotes.ui.common.formatRelative
+import com.nullptr.evernotes.ui.note.AiMarkdownPreview
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun CompanionScreen(
+    vm: CompanionViewModel,
+    onBack: () -> Unit,
+    onOpenNote: (String) -> Unit,
+) {
+    val snackbar = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+    var input by remember { mutableStateOf("") }
+    var showThreadsMenu by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showMemoriesSheet by remember { mutableStateOf(false) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+
+    val turns = vm.activeTurns
+    val pendingActions = remember(vm.actions) { vm.actions.filter { it.status == "pending" } }
+
+    LaunchedEffect(turns.size, vm.streamingResponse.length) {
+        val totalItems = turns.size + (if (vm.isStreaming) 1 else 0)
+        if (totalItems > 0) {
+            listState.animateScrollToItem((totalItems - 1).coerceAtLeast(0))
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
+                },
+                title = {
+                    Column {
+                        Text("AI 伴侣", maxLines = 1)
+                        val activeThread = vm.threads.firstOrNull { it.threadId == vm.activeThreadId }
+                        Text(
+                            text = activeThread?.title ?: "新对话",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { vm.startNewThread() }) {
+                        Icon(Icons.Default.AddComment, contentDescription = "新对话")
+                    }
+                    Box {
+                        IconButton(onClick = { showThreadsMenu = true }) {
+                            Icon(Icons.Default.History, contentDescription = "历史对话")
+                        }
+                        DropdownMenu(expanded = showThreadsMenu, onDismissRequest = { showThreadsMenu = false }) {
+                            if (vm.threads.isEmpty()) {
+                                DropdownMenuItem(text = { Text("暂无历史对话") }, onClick = { showThreadsMenu = false })
+                            } else {
+                                vm.threads.take(15).forEach { thread ->
+                                    val selected = thread.threadId == vm.activeThreadId
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    thread.title,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    "${thread.turnCount} 轮 · ${formatRelative(thread.updatedAt)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        },
+                                        trailingIcon = if (selected) {
+                                            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            showThreadsMenu = false
+                                            vm.selectThread(thread.threadId)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    IconButton(onClick = { showMemoriesSheet = true }) {
+                        Icon(Icons.Default.Memory, contentDescription = "长期记忆 (${vm.memories.size})")
+                    }
+                    Box {
+                        IconButton(onClick = { showMoreMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                        }
+                        DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("刷新") },
+                                onClick = { showMoreMenu = false; vm.reload(keepActiveThread = true) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("清空全部对话历史", color = MaterialTheme.colorScheme.error) },
+                                onClick = { showMoreMenu = false; confirmClearHistory = true },
+                            )
+                        }
+                    }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding(),
+        ) {
+            // Controls + Focus Note Strip
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                FilterChip(
+                    selected = vm.allowNotes,
+                    onClick = { vm.allowNotes = !vm.allowNotes },
+                    label = { Text("检索笔记") },
+                )
+                FilterChip(
+                    selected = vm.allowWrites,
+                    enabled = vm.allowNotes,
+                    onClick = { vm.allowWrites = !vm.allowWrites },
+                    label = { Text("允许整理") },
+                )
+                FilterChip(
+                    selected = vm.useMemory,
+                    onClick = { vm.useMemory = !vm.useMemory },
+                    label = { Text("记忆 (${vm.memories.size})") },
+                )
+                vm.focus?.let { f ->
+                    InputChip(
+                        selected = true,
+                        onClick = { vm.clearFocus() },
+                        leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("上下文：${displayTitle(f.title)}", maxLines = 1) },
+                        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "清除上下文", modifier = Modifier.size(16.dp)) },
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            // Messages list
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when {
+                    vm.loading && turns.isEmpty() -> {
+                        CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    }
+                    turns.isEmpty() && !vm.isStreaming -> {
+                        EmptyCompanionView(
+                            hasFocusNote = vm.focus != null,
+                            focusTitle = vm.focus?.title,
+                            onSelectPrompt = { prompt -> vm.sendMessage(prompt) },
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(turns, key = { it.id }) { turn ->
+                                val isLatestInterrupted = turn.id == turns.lastOrNull()?.id &&
+                                    turn.status == "interrupted" &&
+                                    turn.questions.isNotEmpty()
+                                CompanionTurnCard(
+                                    turn = turn,
+                                    canAnswerQuestions = isLatestInterrupted && !vm.isStreaming,
+                                    onSubmitAnswers = { answers -> vm.resumeTurn(turn, answers) },
+                                    onOpenNote = onOpenNote,
+                                )
+                            }
+                            if (vm.isStreaming) {
+                                item(key = "streaming_turn") {
+                                    StreamingTurnCard(
+                                        userMessage = vm.streamingUserMessage,
+                                        response = vm.streamingResponse,
+                                        process = vm.streamingProcess,
+                                        tools = vm.streamingTools,
+                                        usedRelay = vm.streamingUsedRelay,
+                                        onStop = vm::stopStreaming,
+                                        onOpenNote = onOpenNote,
+                                    )
+                                }
+                            }
+                            if (pendingActions.isNotEmpty()) {
+                                items(pendingActions, key = { "action_${it.id}" }) { act ->
+                                    CompanionActionCard(
+                                        action = act,
+                                        onApply = { vm.applyAction(act) },
+                                        onDismiss = { vm.dismissAction(act) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            vm.error?.let { err ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            // Composer
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    placeholder = { Text("问问你的笔记库，或让我帮你整理笔记…") },
+                    maxLines = 4,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (input.isNotBlank() && !vm.isStreaming) {
+                                val text = input
+                                input = ""
+                                vm.sendMessage(text)
+                            }
+                        },
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(6.dp))
+                if (vm.isStreaming) {
+                    IconButton(onClick = vm::stopStreaming) {
+                        Icon(Icons.Default.Stop, contentDescription = "停止")
+                    }
+                } else {
+                    IconButton(
+                        enabled = input.isNotBlank(),
+                        onClick = {
+                            val text = input
+                            input = ""
+                            vm.sendMessage(text)
+                        },
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showMemoriesSheet) {
+        CompanionMemoriesSheet(
+            memories = vm.memories,
+            onSave = vm::saveMemory,
+            onDelete = vm::deleteMemory,
+            onDismiss = { showMemoriesSheet = false },
+        )
+    }
+
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("清空全部对话历史？") },
+            text = { Text("将删除该工作区下的 AI 伴侣历史对话记录（长期记忆保留），无法撤销。") },
+            confirmButton = {
+                TextButton(onClick = { confirmClearHistory = false; vm.clearHistory() }) {
+                    Text("清空", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun EmptyCompanionView(
+    hasFocusNote: Boolean,
+    focusTitle: String?,
+    onSelectPrompt: (String) -> Unit,
+) {
+    val starters = buildList {
+        if (hasFocusNote) {
+            add("总结「${displayTitle(focusTitle)}」的核心要点，并给出整理建议")
+        }
+        add("帮我总结最近新增和修改过的重要笔记")
+        add("查看我在各笔记本里的待办事项并汇总")
+        add("帮我找找关于工作或学习规划的笔记")
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+    ) {
+        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+        Spacer(Modifier.height(10.dp))
+        Text("AI 伴侣", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "可以跨笔记本搜索、总结关联内容，并按你的指令创建或整理笔记。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(16.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            for (prompt in starters) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth().clickable { onSelectPrompt(prompt) },
+                ) {
+                    Text(
+                        text = prompt,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompanionTurnCard(
+    turn: CompanionTurn,
+    canAnswerQuestions: Boolean,
+    onSubmitAnswers: (List<CompanionAnswer>) -> Unit,
+    onOpenNote: (String) -> Unit,
+) {
+    var showProcess by remember(turn.id) { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        // User bubble
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth(0.85f),
+            ) {
+                Text(
+                    text = turn.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+
+        // Process & Tool calls collapsible summary
+        if (turn.tools.isNotEmpty() || turn.process.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showProcess = !showProcess },
+            ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "执行步骤：${turn.tools.size} 次工具调用" +
+                                if (turn.sources.isNotEmpty()) " · 引用 ${turn.sources.size} 篇笔记" else "",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            if (showProcess) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    if (showProcess) {
+                        Spacer(Modifier.height(6.dp))
+                        for (tool in turn.tools) {
+                            Text(
+                                text = "• ${tool.name} (${tool.status})" + (tool.error?.let { ": $it" } ?: ""),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (tool.status == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (turn.process.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = turn.process,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Assistant reply
+        if (turn.response.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    AiMarkdownPreview(markdown = turn.response)
+                }
+            }
+        }
+
+        // Referenced or affected notes (tap to open directly)
+        val linkedNotes = remember(turn.sources, turn.tools) {
+            val map = LinkedHashMap<String, String>()
+            turn.tools.flatMap { it.effects }.forEach { eff ->
+                val id = eff.memoId
+                if (!id.isNullOrBlank()) map[id] = eff.title?.takeIf { it.isNotBlank() } ?: id
+            }
+            turn.sources.forEach { src ->
+                map.putIfAbsent(src.id, src.title.takeIf { it.isNotBlank() } ?: src.id)
+            }
+            map.entries.toList()
+        }
+        if (linkedNotes.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for ((memoId, title) in linkedNotes) {
+                    AssistChip(
+                        onClick = { onOpenNote(memoId) },
+                        leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            }
+        }
+
+        // Interactive questions if paused waiting for user input
+        if (canAnswerQuestions && turn.questions.isNotEmpty()) {
+            CompanionQuestionsCard(
+                questions = turn.questions,
+                onSubmit = onSubmitAnswers,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompanionQuestionsCard(
+    questions: List<CompanionQuestion>,
+    onSubmit: (List<CompanionAnswer>) -> Unit,
+) {
+    val selectedOptions = remember(questions) { mutableStateMapOf<String, Set<String>>() }
+    val textAnswers = remember(questions) { mutableStateMapOf<String, String>() }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("需要你确认以下问题后继续：", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            for (q in questions) {
+                Text(q.prompt, style = MaterialTheme.typography.bodyMedium)
+                val opts = q.options.orEmpty()
+                if (opts.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (opt in opts) {
+                            val currentSet = selectedOptions[q.id].orEmpty()
+                            val checked = opt.id in currentSet
+                            FilterChip(
+                                selected = checked,
+                                onClick = {
+                                    selectedOptions[q.id] = if (q.inputType == "single_select") {
+                                        if (checked) emptySet() else setOf(opt.id)
+                                    } else {
+                                        if (checked) currentSet - opt.id else currentSet + opt.id
+                                    }
+                                },
+                                label = { Text(opt.label) },
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = textAnswers[q.id].orEmpty(),
+                    onValueChange = { textAnswers[q.id] = it },
+                    placeholder = { Text("补充说明（可选）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Button(onClick = {
+                    val answers = questions.map { q ->
+                        CompanionAnswer(
+                            questionId = q.id,
+                            optionIds = selectedOptions[q.id]?.toList()?.takeIf { it.isNotEmpty() },
+                            text = textAnswers[q.id]?.trim()?.takeIf { it.isNotEmpty() },
+                        )
+                    }
+                    onSubmit(answers)
+                }) {
+                    Text("提交并继续")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StreamingTurnCard(
+    userMessage: String?,
+    response: String,
+    process: String,
+    tools: List<CompanionToolCall>,
+    usedRelay: Boolean,
+    onStop: () -> Unit,
+    onOpenNote: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        if (!userMessage.isNullOrBlank()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth(0.85f),
+                ) {
+                    Text(
+                        text = userMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (tools.any { it.status == "running" }) {
+                            "正在执行工具 ${tools.lastOrNull { it.status == "running" }?.name.orEmpty()}…"
+                        } else {
+                            "思考与回复中…"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (usedRelay) {
+                        Text("经中继  ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = onStop) { Text("停止") }
+                }
+
+                if (tools.isNotEmpty() || process.isNotBlank()) {
+                    for (tool in tools) {
+                        Text(
+                            text = "• ${tool.name} (${tool.status})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                if (response.isNotBlank()) {
+                    AiMarkdownPreview(markdown = response)
+                }
+
+                val liveNotes = tools.flatMap { it.effects }.mapNotNull { eff ->
+                    val id = eff.memoId ?: return@mapNotNull null
+                    id to (eff.title ?: id)
+                }.distinctBy { it.first }
+                if (liveNotes.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for ((id, title) in liveNotes) {
+                            AssistChip(onClick = { onOpenNote(id) }, label = { Text(title, maxLines = 1) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompanionActionCard(
+    action: CompanionAction,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "待确认整理建议（${action.plan.kind}）",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+            action.plan.title?.let { Text("标题：$it", style = MaterialTheme.typography.bodyMedium) }
+            if (action.plan.reason.isNotBlank()) {
+                Text(action.plan.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(onClick = onDismiss) { Text("忽略") }
+                Button(onClick = onApply) { Text("执行建议") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CompanionMemoriesSheet(
+    memories: List<CompanionMemory>,
+    onSave: (String) -> Unit,
+    onDelete: (CompanionMemory) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var newMemory by remember { mutableStateOf("") }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .imePadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("AI 伴侣长期记忆 (${memories.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = newMemory,
+                    onValueChange = { newMemory = it.take(500) },
+                    placeholder = { Text("添加一条长期偏好或背景记忆…") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    enabled = newMemory.isNotBlank(),
+                    onClick = {
+                        onSave(newMemory)
+                        newMemory = ""
+                    },
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "添加记忆")
+                }
+            }
+            HorizontalDivider()
+            if (memories.isEmpty()) {
+                Text("暂无记忆记录", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 20.dp))
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(memories, key = { it.id }) { mem ->
+                        Surface(shape = RoundedCornerShape(10.dp), tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Text(mem.content, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { onDelete(mem) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "删除记忆", tint = MaterialTheme.colorScheme.outline)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

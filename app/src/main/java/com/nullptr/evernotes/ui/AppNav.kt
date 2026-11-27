@@ -14,6 +14,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.nullptr.evernotes.AppContainer
+import com.nullptr.evernotes.ui.companion.CompanionScreen
+import com.nullptr.evernotes.ui.companion.CompanionViewModel
 import com.nullptr.evernotes.ui.home.HomeScreen
 import com.nullptr.evernotes.ui.home.HomeViewModel
 import com.nullptr.evernotes.ui.login.LoginScreen
@@ -36,6 +38,9 @@ data class NoteRoute(val id: String, val edit: Boolean)
 
 @Serializable
 object SettingsRoute
+
+@Serializable
+data class CompanionRoute(val focusMemoId: String? = null)
 
 @Composable
 fun AppNav(container: AppContainer, nav: NavHostController = rememberNavController()) {
@@ -60,6 +65,7 @@ fun AppNav(container: AppContainer, nav: NavHostController = rememberNavControll
                 vm = viewModel { HomeViewModel(container) },
                 onOpenNote = { id, edit -> nav.navigate(NoteRoute(id, edit)) },
                 onOpenSettings = { nav.navigate(SettingsRoute) },
+                onOpenCompanion = { nav.navigate(CompanionRoute()) },
             )
         }
         composable<NoteRoute> { entry ->
@@ -69,10 +75,19 @@ fun AppNav(container: AppContainer, nav: NavHostController = rememberNavControll
                 container = container,
                 onBack = { nav.popBackStack() },
                 onOpenNote = { targetId -> nav.navigate(NoteRoute(targetId, edit = false)) },
+                onOpenCompanion = { memoId -> nav.navigate(CompanionRoute(focusMemoId = memoId)) },
             )
         }
         composable<SettingsRoute> {
             SettingsScreen(viewModel { SettingsViewModel(container) }, onBack = { nav.popBackStack() })
+        }
+        composable<CompanionRoute> { entry ->
+            val route = entry.toRoute<CompanionRoute>()
+            CompanionScreen(
+                vm = viewModel { CompanionViewModel(container, route.focusMemoId) },
+                onBack = { nav.popBackStack() },
+                onOpenNote = { targetId -> nav.navigate(NoteRoute(targetId, edit = false)) },
+            )
         }
     }
 

@@ -39,11 +39,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -197,6 +199,7 @@ fun AiAssistantSheet(
     onApply: (draftMarkdown: String, mode: AiApplyMode, selectionMode: Boolean) -> Unit,
     onSaveAsNewNote: (draftMarkdown: String, actionLabel: String) -> Unit,
     onAddTag: (String) -> Unit,
+    onOpenCompanion: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -220,6 +223,7 @@ fun AiAssistantSheet(
     var switchingModel by remember { mutableStateOf(false) }
     var modelMenuOpen by remember { mutableStateOf(false) }
     var configReloadNonce by remember { mutableIntStateOf(0) }
+    var showPromptsManager by remember { mutableStateOf(false) }
 
     var lastLang by remember(session.scope) {
         mutableStateOf(container.uiPreferences.lastAiTargetLanguage(session.scope))
@@ -519,6 +523,20 @@ fun AiAssistantSheet(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                if (onOpenCompanion != null) {
+                    IconButton(
+                        onClick = onOpenCompanion,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Forum,
+                            contentDescription = "AI 伴侣",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 Box {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -710,6 +728,15 @@ fun AiAssistantSheet(
                             }
                         },
                         label = { Text("推荐标签") },
+                    )
+                }
+                item(key = "manage_prompts") {
+                    AssistChip(
+                        onClick = { showPromptsManager = true },
+                        leadingIcon = {
+                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text("管理提示词") },
                     )
                 }
             }
@@ -1233,5 +1260,14 @@ fun AiAssistantSheet(
                 }
             }
         }
+    }
+
+    if (showPromptsManager) {
+        AiPromptsManagerDialog(
+            container = container,
+            session = session,
+            onPromptsChanged = { prompts = it },
+            onDismiss = { showPromptsManager = false },
+        )
     }
 }

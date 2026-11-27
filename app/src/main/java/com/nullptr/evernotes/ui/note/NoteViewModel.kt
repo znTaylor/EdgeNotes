@@ -16,19 +16,24 @@ import com.nullptr.evernotes.data.api.EdgeJson
 import com.nullptr.evernotes.data.api.MemoDetail
 import com.nullptr.evernotes.data.api.Notebook
 import com.nullptr.evernotes.data.api.TagSummary
+import com.nullptr.evernotes.data.db.OutboxEntity
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.PendingResourceStore
 import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.editor.EditorContentSource
 import com.nullptr.evernotes.editor.EditorContentSource.Mode
 import com.nullptr.evernotes.editor.ImageCompressor
+import com.nullptr.evernotes.editor.PreparedUploadFile
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
 import com.nullptr.evernotes.ui.common.displayTitle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -99,6 +104,13 @@ class NoteViewModel(
         MutableStateFlow(emptyList())
     } else {
         repo.tags(scope).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+
+    val outboxItem: StateFlow<OutboxEntity?> = if (scope == null) {
+        MutableStateFlow(null)
+    } else {
+        memoId.flatMapLatest { id -> repo.observeMemoOutbox(scope, id) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     }
 
     private val _request = MutableStateFlow<EditorRequest?>(null)
@@ -677,6 +689,235 @@ class NoteViewModel(
                 locale = "zh-CN",
             ),
         )
+    }
+
+    fun insertVoiceNote(
+        context: Context,
+        transcript: String,
+        audioFile: File?,
+        takeSnapshot: suspend () -> Pair<String, String>?,
+    ) {
+        val cleanTranscript = transcript.trim()
+        if (cleanTranscript.isEmpty() && audioFile == null) return
+        val session = currentSession ?: run {
+            audioFile?.delete()
+            return
+        }
+        if (readOnlyReason != null) {
+            audioFile?.delete()
+            _messages.tryEmit(readOnlyReason!!)
+            return
+        }
+        if (audioFile != null && uploadProgress != null) {
+            audioFile.delete()
+            _messages.tryEmit("正在处理其他附件，请稍候…")
+            return
+        }
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            saveJob?.cancel()
+            val preSnap = if (editing) takeSnapshot() else null
+            val row = memo ?: repo.resolveMemo(session.scope, memoId.value) ?: run {
+                audioFile?.delete()
+                return@launch
+            }
+            val prevMd = preSnap?.first ?: if (bodyDirty) pendingMarkdown ?: savedMarkdown else row.contentMarkdown
+            val prevJson = preSnap?.second?.takeIf { it.isNotBlank() } ?: if (bodyDirty) pendingJson else jsonOf(row)
+            var stagedOffline = false
+            try {
+                var nextMd = if (cleanTranscript.isNotEmpty()) {
+                    val base = prevMd.trimEnd()
+                    if (base.isEmpty()) cleanTranscript else "$base\n\n$cleanTranscript"
+                } else {
+                    prevMd
+                }
+                var nextJson: String? = if (cleanTranscript.isEmpty()) prevJson else null
+
+                if (audioFile != null && audioFile.isFile && audioFile.length() > 0L) {
+                    val prepared = PreparedUploadFile(
+                        file = audioFile,
+                        filename = audioFile.name,
+                        mimeType = "audio/mp4",
+                        byteSize = audioFile.length(),
+                        isImage = false,
+                    )
+                    val isOnline = NotesRepository.isNetworkLikelyAvailable(appContext)
+                    uploadProgress = UploadProgress(
+                        label = if (isOnline) "正在上传录音 ${prepared.filename}…" else "正在暂存录音 ${prepared.filename}…",
+                        fraction = if (isOnline) 0f else null,
+                    )
+                    val inserted = repo.uploadOrStageResource(
+                        session = session,
+                        memoId = memoId.value,
+                        prepared = prepared,
+                        isOnline = isOnline,
+                    ) { uploaded, total ->
+                        if (total > 0L) {
+                            uploadProgress = UploadProgress(
+                                label = "正在上传录音 ${prepared.filename}…",
+                                fraction = (uploaded.toFloat() / total.toFloat()).coerceIn(0f, 1f),
+                            )
+                        }
+                    }
+                    if (inserted.resolvedMemoId != memoId.value) memoId.value = inserted.resolvedMemoId
+                    stagedOffline = inserted.isOfflineStaged
+                    nextMd = ResourceDocumentCodec.appendAttachmentToMarkdown(
+                        markdown = nextMd,
+                        url = inserted.url,
+                        filename = inserted.filename,
+                    )
+                    if (nextJson != null) {
+                        nextJson = ResourceDocumentCodec.appendAttachmentToDoc(
+                            contentJson = nextJson,
+                            url = inserted.url,
+                            filename = inserted.filename,
+                            mimeType = inserted.mimeType,
+                            byteSize = inserted.byteSize,
+                        )
+                    }
+                }
+
+                lastAiUndo = AiUndoSnapshot(prevMd, prevJson, isSelectionUndo = false)
+                repo.saveLocal(session.scope, memoId.value, title, nextMd, contentJson = nextJson)
+                val updated = repo.resolveMemo(session.scope, memoId.value)
+                if (updated != null) {
+                    applyExternalDocMutation(updated)
+                } else {
+                    savedMarkdown = nextMd
+                    savedJson = nextJson
+                    bodyDirty = false
+                    pendingMarkdown = null
+                    pendingJson = null
+                    val editorMode = if (editing) Mode.Editor else Mode.Viewer
+                    _request.value = EditorRequest(
+                        editorMode,
+                        EditorContentSource.resolve(editorMode, nextJson.orEmpty(), nextMd),
+                        ++seq,
+                    )
+                }
+                val noticeMsg = when {
+                    stagedOffline -> "语音内容已插入，录音已暂存本机"
+                    cleanTranscript.isNotEmpty() -> "已插入语音转写内容"
+                    else -> "已插入录音附件"
+                }
+                _notices.emit(NoteNotice(noticeMsg, actionLabel = "撤销", action = NoticeAction.UndoAi))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                withContext(Dispatchers.IO) {
+                    if (audioFile?.exists() == true) audioFile.delete()
+                }
+                _messages.emit("插入语音笔记失败：${describe(e)}")
+            } finally {
+                uploadProgress = null
+            }
+        }
+    }
+
+    fun saveVoiceAsNewNote(context: Context, transcript: String, audioFile: File?) {
+        val cleanTranscript = transcript.trim()
+        if (cleanTranscript.isEmpty() && audioFile == null) return
+        val session = currentSession ?: run {
+            audioFile?.delete()
+            return
+        }
+        val s = session.scope
+        val targetNotebookId = memo?.notebookId ?: notebooks.value.firstOrNull()?.id ?: run {
+            audioFile?.delete()
+            _messages.tryEmit("未找到可用笔记本")
+            return
+        }
+        val appContext = context.applicationContext
+        val firstLine = cleanTranscript.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        val newTitle = if (firstLine.isNotEmpty()) firstLine.take(36) else "语音速记"
+        viewModelScope.launch {
+            try {
+                val created = repo.createLocalMemo(
+                    scope = s,
+                    notebookId = targetNotebookId,
+                    title = newTitle,
+                    contentMarkdown = cleanTranscript,
+                    tags = memo?.tags.orEmpty(),
+                )
+                var finalId = created.id
+                if (audioFile != null && audioFile.isFile && audioFile.length() > 0L) {
+                    val prepared = PreparedUploadFile(
+                        file = audioFile,
+                        filename = audioFile.name,
+                        mimeType = "audio/mp4",
+                        byteSize = audioFile.length(),
+                        isImage = false,
+                    )
+                    val isOnline = NotesRepository.isNetworkLikelyAvailable(appContext)
+                    val inserted = repo.uploadOrStageResource(
+                        session = session,
+                        memoId = finalId,
+                        prepared = prepared,
+                        isOnline = isOnline,
+                    )
+                    finalId = inserted.resolvedMemoId
+                    val nextMd = ResourceDocumentCodec.appendAttachmentToMarkdown(
+                        markdown = cleanTranscript,
+                        url = inserted.url,
+                        filename = inserted.filename,
+                    )
+                    repo.saveLocal(s, finalId, newTitle, nextMd, contentJson = null)
+                }
+                _notices.emit(
+                    NoteNotice(
+                        message = "已保存为新笔记",
+                        actionLabel = "打开",
+                        action = NoticeAction.OpenCreatedNote,
+                        targetMemoId = finalId,
+                    ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                withContext(Dispatchers.IO) {
+                    if (audioFile?.exists() == true) audioFile.delete()
+                }
+                _messages.emit("创建语音笔记失败：${describe(e)}")
+            }
+        }
+    }
+
+    suspend fun transcribeResource(
+        target: ResourceTarget,
+        rawFile: File,
+        mimeType: String,
+        takeSnapshot: suspend () -> Pair<String, String>?,
+    ) {
+        val session = currentSession ?: error("请先登录")
+        if (readOnlyReason != null) error(readOnlyReason!!)
+        val result = if (PendingResourceStore.isLocalResourceId(target.resourceId) || memoId.value.startsWith("local:")) {
+            container.speech.transcribeAudioFile(
+                session = session,
+                file = rawFile,
+                mimeType = mimeType,
+            )
+        } else {
+            container.speech.transcribeNoteResource(
+                session = session,
+                memoId = memoId.value,
+                resourceId = target.resourceId,
+                localFile = rawFile,
+                mimeType = mimeType,
+            )
+        }
+        val heading = "### 语音转写 (${target.filename})\n\n${result.text.trim()}"
+        saveJob?.cancel()
+        val snap = if (editing) takeSnapshot() else null
+        val row = memo ?: repo.resolveMemo(session.scope, memoId.value) ?: error("笔记不存在")
+        val prevMd = snap?.first ?: if (bodyDirty) pendingMarkdown ?: savedMarkdown else row.contentMarkdown
+        val prevJson = snap?.second ?: if (bodyDirty) pendingJson else jsonOf(row)
+        val base = prevMd.trimEnd()
+        val nextMd = if (base.isEmpty()) heading else "$base\n\n$heading"
+        lastAiUndo = AiUndoSnapshot(prevMd, prevJson, isSelectionUndo = false)
+        repo.saveLocal(session.scope, memoId.value, title, nextMd, contentJson = null)
+        repo.resolveMemo(session.scope, memoId.value)?.let(::applyExternalDocMutation)
+        val label = if (result.usedRelay) "已通过中继完成转写并追加到末尾" else "已完成语音转写并追加到末尾"
+        _notices.emit(NoteNotice(label, actionLabel = "撤销", action = NoticeAction.UndoAi))
     }
 
     /** Leaves edit mode after saving the editor's final state. */

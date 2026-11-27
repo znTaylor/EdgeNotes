@@ -523,3 +523,319 @@ data class AiCapabilityReportBody(
     val contextWindowTokens: Int? = null,
     val source: String = "provider-error",
 )
+
+// Phase 5 Category 1 & 2: Public Share, Prompts CRUD, Speech Transcription, AI Companion
+
+object ShareSlugValidator {
+    private val SLUG_PATTERN = Regex("^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$")
+    private val RESERVED = setOf("notebook")
+
+    fun normalize(raw: String): String = raw.trim().lowercase()
+
+    fun isValid(raw: String): Boolean {
+        val value = normalize(raw)
+        return SLUG_PATTERN.matches(value) && !value.contains("--") && value !in RESERVED
+    }
+}
+
+@Serializable
+data class MemoShare(
+    val memoId: String,
+    val token: String,
+    val slug: String? = null,
+    val createdAt: String = "",
+    val updatedAt: String = "",
+    val passwordProtected: Boolean = false,
+    val showUpdatedAt: Boolean = true,
+    val showBranding: Boolean = true,
+    val password: String? = null,
+    val expiresAt: String? = null,
+    val expired: Boolean = false,
+    val viewCount: Int = 0,
+    val lastViewedAt: String? = null,
+) {
+    fun publicUrl(baseUrl: String): String =
+        "${baseUrl.trimEnd('/')}/share/${slug?.takeIf { it.isNotBlank() } ?: token}"
+}
+
+@Serializable
+data class MemoShareResponse(val share: MemoShare? = null)
+
+@Serializable
+data class AiPromptCreateBody(
+    val name: String,
+    val description: String? = null,
+    val instruction: String,
+    val parameterKind: String = "none",
+    val resultMode: String = "both",
+)
+
+@Serializable
+data class AiPromptResponse(val prompt: AiPromptTemplate)
+
+@Serializable
+data class AiPromptRestoreDefaultsResponse(
+    val prompts: List<AiPromptTemplate> = emptyList(),
+    val restoredCount: Int = 0,
+)
+
+@Serializable
+data class AiTranscriptionModel(
+    val id: String,
+    val providerId: String,
+    val modelId: String,
+    val displayName: String,
+)
+
+@Serializable
+data class AiTranscriptionProvider(
+    val id: String,
+    val provider: String = "openai-compatible",
+    val displayName: String,
+    val baseUrl: String,
+    val isEnabled: Boolean = true,
+    val hasApiKey: Boolean = false,
+    val credentialsUnavailable: Boolean = false,
+    val models: List<AiTranscriptionModel> = emptyList(),
+)
+
+@Serializable
+data class AiTranscriptionSettingsResponse(
+    val providers: List<AiTranscriptionProvider> = emptyList(),
+    val defaultModelId: String? = null,
+    val enabled: Boolean = false,
+    val encryptionConfigured: Boolean = true,
+    val readOnly: Boolean = false,
+)
+
+@Serializable
+data class AiDirectCredentialResponse(val apiKey: String)
+
+@Serializable
+data class NoteResourceTranscriptionTarget(
+    val baseUrl: String,
+    val modelId: String,
+    val apiKey: String,
+    val resourceId: String,
+    val filename: String = "",
+)
+
+@Serializable
+data class CompanionTurnFocus(
+    val memoId: String? = null,
+    val notebookId: String? = null,
+    val notebookTitle: String? = null,
+    val title: String? = null,
+    val selectionMarkdown: String? = null,
+    val contentMarkdown: String? = null,
+    val contentTruncated: Boolean? = null,
+)
+
+@Serializable
+data class CompanionTurnInput(
+    val id: String,
+    val threadId: String,
+    val message: String,
+    val useMemory: Boolean = true,
+    val allowNotes: Boolean = true,
+    val allowWrites: Boolean = true,
+    val locale: String = "zh-CN",
+    val focus: CompanionTurnFocus? = null,
+)
+
+@Serializable
+data class CompanionToolDefinition(
+    val name: String,
+    val description: String,
+    val inputSchema: JsonObject,
+)
+
+@Serializable
+data class CompanionPreparedMessage(
+    val role: String,
+    val content: JsonElement,
+)
+
+@Serializable
+data class CompanionToolEffect(
+    val kind: String,
+    val memoId: String? = null,
+    val notebookId: String? = null,
+    val title: String? = null,
+    val revision: Int? = null,
+    val previousRevision: Int? = null,
+)
+
+@Serializable
+data class CompanionToolCall(
+    val id: String,
+    val name: String,
+    val status: String = "done",
+    val effects: List<CompanionToolEffect> = emptyList(),
+    val error: String? = null,
+)
+
+@Serializable
+data class CompanionTodo(
+    val id: String,
+    val content: String,
+    val status: String,
+)
+
+@Serializable
+data class CompanionQuestionOption(
+    val id: String,
+    val label: String,
+)
+
+@Serializable
+data class CompanionQuestion(
+    val id: String,
+    val prompt: String,
+    val inputType: String,
+    val options: List<CompanionQuestionOption>? = null,
+)
+
+@Serializable
+data class CompanionAnswer(
+    val questionId: String,
+    val optionIds: List<String>? = null,
+    val text: String? = null,
+)
+
+@Serializable
+data class CompanionSource(
+    val id: String,
+    val title: String,
+    val revision: Int = 0,
+    val notebookId: String? = null,
+)
+
+@Serializable
+data class CompanionTurn(
+    val id: String,
+    val threadId: String,
+    val message: String,
+    val response: String = "",
+    val process: String = "",
+    val status: String = "completed",
+    val sources: List<CompanionSource> = emptyList(),
+    val tools: List<CompanionToolCall> = emptyList(),
+    val todos: List<CompanionTodo> = emptyList(),
+    val questions: List<CompanionQuestion> = emptyList(),
+    val model: String = "",
+    val inputTokens: Int? = null,
+    val outputTokens: Int? = null,
+    val createdAt: String = "",
+)
+
+@Serializable
+data class CompanionTurnsResponse(val turns: List<CompanionTurn> = emptyList())
+
+@Serializable
+data class CompanionTurnResponse(val turn: CompanionTurn)
+
+@Serializable
+data class CompanionPreparedTurn(
+    val turn: CompanionTurn,
+    val provider: String,
+    val baseUrl: String,
+    val apiKey: String,
+    val modelId: String,
+    val instructions: String,
+    val messages: List<CompanionPreparedMessage> = emptyList(),
+    val tools: List<CompanionToolDefinition> = emptyList(),
+    val maxSteps: Int = 8,
+    val maxOutputTokens: Int = 4096,
+)
+
+@Serializable
+data class CompanionToolExecuteBody(
+    val name: String,
+    val input: JsonObject,
+    val callId: String? = null,
+    val response: String? = null,
+    val process: String? = null,
+)
+
+@Serializable
+data class CompanionToolExecuteResponse(
+    val result: JsonElement,
+    val tools: List<CompanionToolCall> = emptyList(),
+    val todos: List<CompanionTodo> = emptyList(),
+    val questions: List<CompanionQuestion> = emptyList(),
+    val pause: Boolean = false,
+)
+
+@Serializable
+data class CompanionTurnCheckpointBody(
+    val response: String,
+    val process: String? = null,
+)
+
+@Serializable
+data class CompanionTurnCompleteBody(
+    val response: String,
+    val process: String? = null,
+    val status: String,
+    val inputTokens: Int? = null,
+    val outputTokens: Int? = null,
+)
+
+@Serializable
+data class CompanionTurnResumeBody(
+    val answers: List<CompanionAnswer>? = null,
+)
+
+@Serializable
+data class CompanionMemory(
+    val id: String,
+    val content: String,
+    val sourceTurnId: String? = null,
+    val kind: String? = null,
+    val state: String? = null,
+    val version: Int = 1,
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class CompanionMemoriesResponse(val memories: List<CompanionMemory> = emptyList())
+
+@Serializable
+data class CompanionMemoryResponse(val memory: CompanionMemory)
+
+@Serializable
+data class CompanionMemoryCreateBody(
+    val content: String,
+    val sourceTurnId: String? = null,
+)
+
+@Serializable
+data class CompanionActionPlan(
+    val kind: String,
+    val memoIds: List<String> = emptyList(),
+    val memoId: String? = null,
+    val title: String? = null,
+    val tags: List<String> = emptyList(),
+    val toolName: String? = null,
+    val arguments: JsonObject? = null,
+    val reason: String = "",
+)
+
+@Serializable
+data class CompanionAction(
+    val id: String,
+    val turnId: String,
+    val plan: CompanionActionPlan,
+    val status: String,
+    val resultMemoId: String? = null,
+    val resultNotebookId: String? = null,
+    val createdAt: String = "",
+)
+
+@Serializable
+data class CompanionActionsResponse(val actions: List<CompanionAction> = emptyList())
+
+@Serializable
+data class CompanionActionResponse(val action: CompanionAction)

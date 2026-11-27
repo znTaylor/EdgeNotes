@@ -141,8 +141,10 @@ class ApiClient(
     suspend fun updateMemo(id: String, body: UpdateMemoBody): MemoDetail =
         send<UpdateMemoBody, MemoResponse>("/api/v1/memos/${seg(id)}", "PATCH", body).memo
 
-    suspend fun getMemo(id: String): MemoDetail =
-        get<MemoResponse>("/api/v1/memos/${seg(id)}").memo
+    suspend fun getMemo(id: String, includeDeleted: Boolean = false): MemoDetail {
+        val query = if (includeDeleted) listOf("includeDeleted" to "1") else emptyList()
+        return get<MemoResponse>("/api/v1/memos/${seg(id)}", query).memo
+    }
 
     suspend fun deleteMemo(id: String, permanent: Boolean = false) {
         val query = if (permanent) listOf("permanent" to "1") else emptyList()
@@ -255,26 +257,190 @@ class ApiClient(
         targetUrl: String,
         headers: Map<String, String>,
         jsonBody: String,
+    ): Request = buildProviderRelayRawRequest(
+        targetUrl = targetUrl,
+        headers = headers,
+        body = jsonBody.toRequestBody(JSON_TYPE),
+        accept = "text/event-stream",
+    )
+
+    /** Builds an authenticated POST request for `/api/v1/ai/provider-relay` supporting JSON or multipart bodies. */
+    fun buildProviderRelayRawRequest(
+        targetUrl: String,
+        headers: Map<String, String>,
+        body: RequestBody,
+        accept: String = "application/json",
     ): Request {
         val url = baseUrl.newBuilder().apply {
             encodedPath(baseUrl.encodedPath.trimEnd('/') + "/api/v1/ai/provider-relay")
         }.build()
+        val relayHeadersMap = LinkedHashMap<String, String>()
+        headers.forEach { (key, value) ->
+            val lower = key.lowercase()
+            if (lower in RELAY_ALLOWED_HEADERS) relayHeadersMap[lower] = value
+        }
+        body.contentType()?.toString()?.let { ct ->
+            relayHeadersMap.putIfAbsent("content-type", ct)
+        }
         val relayHeadersJson = buildJsonObject {
-            headers.forEach { (key, value) ->
-                val lower = key.lowercase()
-                if (lower in RELAY_ALLOWED_HEADERS) put(lower, value)
-            }
+            relayHeadersMap.forEach { (k, v) -> put(k, v) }
         }.toString()
         val builder = Request.Builder()
             .url(url)
-            .header("Accept", "text/event-stream")
+            .header("Accept", accept)
             .header("x-edgeever-ai-method", "POST")
             .header("x-edgeever-ai-target", targetUrl)
             .header("x-edgeever-ai-headers", relayHeadersJson)
-            .post(jsonBody.toRequestBody(JSON_TYPE))
+            .post(body)
         if (token != null) builder.header("Authorization", "Bearer $token")
         return builder.build()
     }
+
+    // Memo public sharing
+
+    suspend fun getMemoShare(memoId: String): MemoShare? =
+        get<MemoShareResponse>("/api/v1/memos/${seg(memoId)}/share").share
+
+    suspend fun createMemoShare(memoId: String): MemoShare =
+        send<Empty, MemoShareResponse>("/api/v1/memos/${seg(memoId)}/share", "POST", Empty).share
+            ?: throw ApiException(500, "invalid_response", "服务器未返回分享信息")
+
+    suspend fun updateMemoShare(memoId: String, patch: JsonObject): MemoShare =
+        execute(
+            buildRequest("/api/v1/memos/${seg(memoId)}/share", "PATCH", emptyList(), patch.toString().toRequestBody(JSON_TYPE)),
+            MemoShareResponse.serializer(),
+            notifyUnauthorized = true,
+        ).share ?: throw ApiException(500, "invalid_response", "服务器未返回分享信息")
+
+    suspend fun revokeMemoShare(memoId: String) {
+        execute(
+            buildRequest("/api/v1/memos/${seg(memoId)}/share", "DELETE", emptyList(), null),
+            OkResponse.serializer(),
+            notifyUnauthorized = true,
+        )
+    }
+
+    // AI Prompt templates management
+
+    suspend fun createAiPrompt(body: AiPromptCreateBody): AiPromptTemplate =
+        send<AiPromptCreateBody, AiPromptResponse>("/api/v1/ai/prompts", "POST", body).prompt
+
+    suspend fun updateAiPrompt(id: String, patch: JsonObject): AiPromptTemplate =
+        execute(
+            buildRequest("/api/v1/ai/prompts/${seg(id)}", "PATCH", emptyList(), patch.toString().toRequestBody(JSON_TYPE)),
+            AiPromptResponse.serializer(),
+            notifyUnauthorized = true,
+        ).prompt
+
+    suspend fun deleteAiPrompt(id: String) {
+        execute(
+            buildRequest("/api/v1/ai/prompts/${seg(id)}", "DELETE", emptyList(), null),
+            OkResponse.serializer(),
+            notifyUnauthorized = true,
+        )
+    }
+
+    suspend fun restoreDefaultAiPrompts(locale: String = "zh-CN"): AiPromptRestoreDefaultsResponse =
+        execute(
+            buildRequest(
+                path = "/api/v1/ai/prompts/restore-defaults",
+                method = "POST",
+                query = listOf("locale" to locale),
+                body = "{}".toRequestBody(JSON_TYPE),
+            ),
+            AiPromptRestoreDefaultsResponse.serializer(),
+            notifyUnauthorized = true,
+        )
+
+    // Speech transcription
+
+    suspend fun getAiTranscriptionSettings(): AiTranscriptionSettingsResponse =
+        get("/api/v1/ai/transcription-settings")
+
+    suspend fun getAiTranscriptionDirectCredential(providerId: String): String =
+        send<Empty, AiDirectCredentialResponse>(
+            "/api/v1/ai/transcription-providers/${seg(providerId)}/direct-credential",
+            "POST",
+            Empty,
+        ).apiKey
+
+    suspend fun prepareNoteResourceTranscription(memoId: String, resourceId: String): NoteResourceTranscriptionTarget =
+        send<Empty, NoteResourceTranscriptionTarget>(
+            "/api/v1/memos/${seg(memoId)}/resources/${seg(resourceId)}/transcription-target",
+            "POST",
+            Empty,
+        )
+
+    // AI Companion
+
+    suspend fun listCompanionTurns(threadId: String? = null): List<CompanionTurn> {
+        val query = threadId?.takeIf { it.isNotBlank() }?.let { listOf("threadId" to it) } ?: emptyList()
+        return get<CompanionTurnsResponse>("/api/v1/companion/turns", query).turns
+    }
+
+    suspend fun clearCompanionHistory() {
+        execute(
+            buildRequest("/api/v1/companion/history", "DELETE", emptyList(), null),
+            OkResponse.serializer(),
+            notifyUnauthorized = true,
+        )
+    }
+
+    suspend fun prepareCompanionTurn(body: CompanionTurnInput): CompanionPreparedTurn =
+        send("/api/v1/companion/turns/prepare", "POST", body)
+
+    suspend fun resumeCompanionTurn(turnId: String, answers: List<CompanionAnswer>? = null): CompanionPreparedTurn =
+        send(
+            "/api/v1/companion/turns/${seg(turnId)}/resume/prepare",
+            "POST",
+            CompanionTurnResumeBody(answers),
+        )
+
+    suspend fun executeCompanionTool(turnId: String, body: CompanionToolExecuteBody): CompanionToolExecuteResponse =
+        send("/api/v1/companion/turns/${seg(turnId)}/tools", "POST", body)
+
+    suspend fun checkpointCompanionTurn(turnId: String, body: CompanionTurnCheckpointBody) {
+        send<CompanionTurnCheckpointBody, OkResponse>("/api/v1/companion/turns/${seg(turnId)}/checkpoint", "POST", body)
+    }
+
+    suspend fun completeCompanionTurn(turnId: String, body: CompanionTurnCompleteBody): CompanionTurn =
+        send<CompanionTurnCompleteBody, CompanionTurnResponse>("/api/v1/companion/turns/${seg(turnId)}/complete", "POST", body).turn
+
+    suspend fun cancelCompanionTurn(turnId: String) {
+        send<Empty, OkResponse>("/api/v1/companion/turns/${seg(turnId)}/cancel", "POST", Empty)
+    }
+
+    suspend fun listCompanionMemories(): List<CompanionMemory> =
+        get<CompanionMemoriesResponse>("/api/v1/companion/memories").memories
+
+    suspend fun saveCompanionMemory(content: String, sourceTurnId: String? = null): CompanionMemory =
+        send<CompanionMemoryCreateBody, CompanionMemoryResponse>(
+            "/api/v1/companion/memories",
+            "POST",
+            CompanionMemoryCreateBody(content, sourceTurnId),
+        ).memory
+
+    suspend fun deleteCompanionMemory(id: String, version: Int) {
+        execute(
+            buildRequest(
+                "/api/v1/companion/memories/${seg(id)}",
+                "DELETE",
+                listOf("version" to version.toString()),
+                null,
+            ),
+            OkResponse.serializer(),
+            notifyUnauthorized = true,
+        )
+    }
+
+    suspend fun listCompanionActions(): List<CompanionAction> =
+        get<CompanionActionsResponse>("/api/v1/companion/actions").actions
+
+    suspend fun applyCompanionAction(id: String): CompanionAction =
+        send<Empty, CompanionActionResponse>("/api/v1/companion/actions/${seg(id)}/apply", "POST", Empty).action
+
+    suspend fun dismissCompanionAction(id: String): CompanionAction =
+        send<Empty, CompanionActionResponse>("/api/v1/companion/actions/${seg(id)}/dismiss", "POST", Empty).action
 
     // Resources
 

@@ -28,8 +28,10 @@ import com.nullptr.evernotes.data.sync.MemoUpdatePayload
 import com.nullptr.evernotes.data.sync.OutboxStore
 import com.nullptr.evernotes.data.sync.PendingResourceStore
 import com.nullptr.evernotes.data.sync.SyncCoordinator
+import com.nullptr.evernotes.data.sync.createPayload
 import com.nullptr.evernotes.data.sync.toDetail
 import com.nullptr.evernotes.data.sync.toNotebook
+import com.nullptr.evernotes.data.sync.updatePayload
 import com.nullptr.evernotes.editor.PreparedUploadFile
 import com.nullptr.evernotes.editor.ResourceCache
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
@@ -60,6 +62,12 @@ data class InsertedResource(
     val byteSize: Long,
     val isOfflineStaged: Boolean,
     val resolvedMemoId: String,
+)
+
+data class BatchOpResult(
+    val succeeded: Int,
+    val failed: Int,
+    val firstError: String? = null,
 )
 
 /** UI-facing note operations. Reads come from the local mirror; writes go local first, then the outbox. */
@@ -600,6 +608,90 @@ class NotesRepository(
 
     fun outboxItems(scope: String) = outbox.observe(scope)
 
+    fun observeMemoOutbox(scope: String, memoId: String) = outbox.observeForMemo(scope, memoId)
+
+    suspend fun fetchServerMemo(session: Session, memoId: String): MemoDetail =
+        clientFor(session).getMemo(memoId, includeDeleted = true)
+
+    suspend fun resolveConflictKeepLocal(session: Session, item: OutboxEntity) {
+        val remote = fetchServerMemo(session, item.memoId)
+        outbox.rebaseConflictToKeepLocal(session.scope, item, remote)
+        sync.syncNow(force = true)
+    }
+
+    suspend fun resolveConflictUseServer(session: Session, item: OutboxEntity) {
+        discardOutboxItem(session, item)
+    }
+
+    suspend fun resolveConflictSaveLocalAsCopy(session: Session, item: OutboxEntity): MemoDetail {
+        val scope = session.scope
+        val created = if (item.kind == OutboxEntity.KIND_CREATE) {
+            val payload = item.createPayload()
+            val copyTitle = "${payload.title.trim().ifEmpty { "无标题笔记" }}（冲突副本）".take(MAX_TITLE)
+            createLocalMemo(
+                scope = scope,
+                notebookId = payload.notebookId,
+                title = copyTitle,
+                contentMarkdown = payload.contentMarkdown,
+                tags = payload.tags,
+            )
+        } else {
+            val payload = item.updatePayload()
+            val copyTitle = "${payload.title.trim().ifEmpty { "无标题笔记" }}（冲突副本）".take(MAX_TITLE)
+            createLocalMemo(
+                scope = scope,
+                notebookId = payload.notebookId,
+                title = copyTitle,
+                contentMarkdown = payload.contentMarkdown,
+                tags = payload.tags,
+            )
+        }
+        discardOutboxItem(session, item)
+        return created
+    }
+
+    suspend fun batchMoveMemos(session: Session, memoIds: List<String>, targetNotebookId: String): BatchOpResult =
+        runBatch(memoIds) { id -> moveMemo(session, id, targetNotebookId) }
+
+    suspend fun batchAddTagsToMemos(session: Session, memoIds: List<String>, rawTags: List<String>): BatchOpResult {
+        val toAdd = MemoTags.normalize(rawTags)
+        return runBatch(memoIds) { id ->
+            val current = local.resolveMemo(session.scope, id) ?: return@runBatch
+            if (current.isDeleted) return@runBatch
+            val merged = MemoTags.normalize(current.tags + toAdd)
+            if (merged != current.tags) {
+                updateMemoTags(session, current.id, merged)
+            }
+        }
+    }
+
+    suspend fun batchDeleteMemos(session: Session, memoIds: List<String>): BatchOpResult =
+        runBatch(memoIds) { id -> deleteMemo(session, id) }
+
+    suspend fun batchRestoreMemos(session: Session, memoIds: List<String>): BatchOpResult =
+        runBatch(memoIds) { id -> restoreMemo(session, id) }
+
+    suspend fun batchPermanentDeleteMemos(session: Session, memoIds: List<String>): BatchOpResult =
+        runBatch(memoIds) { id -> permanentDeleteMemo(session, id) }
+
+    private suspend inline fun runBatch(ids: List<String>, crossinline block: suspend (String) -> Unit): BatchOpResult {
+        var succeeded = 0
+        var failed = 0
+        var firstError: String? = null
+        for (id in ids) {
+            try {
+                block(id)
+                succeeded++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed++
+                if (firstError == null) firstError = e.message ?: e.javaClass.simpleName
+            }
+        }
+        return BatchOpResult(succeeded, failed, firstError)
+    }
+
     /** Drops a queued change and puts the server version back into the mirror. */
     suspend fun discardOutboxItem(session: Session, item: OutboxEntity) {
         val scope = session.scope
@@ -610,7 +702,7 @@ class NotesRepository(
             return
         }
         try {
-            local.upsertMemo(scope, clientFor(session).getMemo(item.memoId))
+            local.upsertMemo(scope, clientFor(session).getMemo(item.memoId, includeDeleted = true))
         } catch (e: ApiException) {
             if (e.status == 404) local.deleteMemo(scope, item.memoId) else throw e
         }

@@ -187,6 +187,9 @@ interface OutboxDao {
     @Query("SELECT * FROM outbox WHERE scope = :scope ORDER BY updated_at DESC")
     fun observeAll(scope: String): Flow<List<OutboxEntity>>
 
+    @Query("SELECT * FROM outbox WHERE scope = :scope AND memo_id = :memoId ORDER BY updated_at DESC LIMIT 1")
+    fun observeForMemo(scope: String, memoId: String): Flow<OutboxEntity?>
+
     @Query("SELECT EXISTS(SELECT 1 FROM outbox WHERE scope = :scope AND memo_id = :memoId)")
     suspend fun hasPending(scope: String, memoId: String): Boolean
 }

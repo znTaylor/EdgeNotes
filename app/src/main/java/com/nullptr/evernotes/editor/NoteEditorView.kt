@@ -21,6 +21,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayInputStream
@@ -63,6 +64,8 @@ class NoteEditorView(
         fun onPickImage() {}
         fun onImagePreview(source: String, alt: String) {}
         fun onResourcePress(targetJson: String) {}
+        fun onSearchResult(count: Int, index: Int) {}
+        fun onImageExportEvent(type: String, payload: JsonObject) {}
         fun onError(message: String) {}
     }
 
@@ -129,6 +132,12 @@ class NoteEditorView(
             "pickImage" -> listener?.onPickImage()
             "imagePreview" -> listener?.onImagePreview(str("source"), str("alt"))
             "resourcePress" -> listener?.onResourcePress(str("targetJson"))
+            "searchResult" -> listener?.onSearchResult(
+                count = body["count"]?.jsonPrimitive?.intOrNull ?: 0,
+                index = body["index"]?.jsonPrimitive?.intOrNull ?: 0,
+            )
+            "imageExportChunk", "imageExportComplete", "imageExportError" ->
+                listener?.onImageExportEvent(str("type"), body)
             "error" -> {
                 Log.w(TAG, "editor error: ${str("message")}")
                 listener?.onError(str("message"))
@@ -168,6 +177,71 @@ class NoteEditorView(
     }
 
     fun focusEnd() = evaluateJavascript("window.EdgeEverEditor&&window.EdgeEverEditor.focusEnd&&window.EdgeEverEditor.focusEnd();", null)
+
+    /** Searches inside the current viewer/editor document; emits [Listener.onSearchResult]. */
+    fun search(query: String, index: Int) {
+        if (!isReady) {
+            listener?.onSearchResult(0, 0)
+            return
+        }
+        val queryB64 = Base64.encodeToString(query.toByteArray(), Base64.NO_WRAP)
+        val safeIdx = maxOf(0, index)
+        val js = """
+            (function(){
+              try {
+                if (!window.EdgeEverEditor || typeof window.EdgeEverEditor.search !== 'function') return false;
+                var bin = atob('$queryB64');
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                window.EdgeEverEditor.search(new TextDecoder('utf-8').decode(bytes), $safeIdx);
+                return true;
+              } catch (e) {
+                return false;
+              }
+            })();
+        """.trimIndent()
+        evaluateJavascript(js, null)
+    }
+
+    /** Triggers image card export inside the editor WebView; streams back via [Listener.onImageExportEvent]. */
+    fun exportNoteImage(requestJson: JsonObject) {
+        val requestId = requestJson["requestId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (!isReady) {
+            listener?.onImageExportEvent(
+                "imageExportError",
+                JsonObject(
+                    mapOf(
+                        "type" to kotlinx.serialization.json.JsonPrimitive("imageExportError"),
+                        "requestId" to kotlinx.serialization.json.JsonPrimitive(requestId),
+                        "message" to kotlinx.serialization.json.JsonPrimitive("编辑器尚未就绪"),
+                    ),
+                ),
+            )
+            return
+        }
+        val reqB64 = Base64.encodeToString(requestJson.toString().toByteArray(), Base64.NO_WRAP)
+        val reqIdLiteral = EdgeJson.encodeToString(kotlinx.serialization.json.JsonPrimitive(requestId))
+        val js = """
+            (function(){
+              try {
+                if (!window.EdgeEverEditor || typeof window.EdgeEverEditor.exportImage !== 'function') {
+                  window.webkit.messageHandlers.edgeever.postMessage({type:'imageExportError', requestId:$reqIdLiteral, message:'当前编辑器版本不支持导出长图'});
+                  return false;
+                }
+                var bin = atob('$reqB64');
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                var req = JSON.parse(new TextDecoder('utf-8').decode(bytes));
+                window.EdgeEverEditor.exportImage(req);
+                return true;
+              } catch (e) {
+                try { window.webkit.messageHandlers.edgeever.postMessage({type:'imageExportError', requestId:$reqIdLiteral, message:String(e)}); } catch (_) {}
+                return false;
+              }
+            })();
+        """.trimIndent()
+        evaluateJavascript(js, null)
+    }
 
     /** Inserts an image node at the current cursor via TipTap's `completeImageUpload`. */
     suspend fun insertImage(src: String, alt: String): Boolean = suspendCancellableCoroutine { cont ->

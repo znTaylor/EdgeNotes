@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.BuildConfig
+import com.nullptr.evernotes.data.ai.SpeechTranscriptionService
+import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +69,7 @@ fun ResourceActionSheet(
     onRequestSaveAs: (file: File, suggestedName: String, mimeType: String) -> Unit,
     onRename: suspend (ResourceTarget, String) -> Unit,
     onDelete: suspend (ResourceTarget) -> Unit,
+    onTranscribeAudio: (suspend (ResourceTarget, File, String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -180,6 +184,26 @@ fun ResourceActionSheet(
         }
     }
 
+    fun runTranscribe() {
+        val handler = onTranscribeAudio ?: return
+        scope.launch {
+            busyMessage = "正在准备转写…"
+            downloadFraction = -1f
+            errorMessage = null
+            runCatching {
+                val (rawFile, mime, _) = fetchPreparedFile()
+                busyMessage = "正在语音转文字…"
+                handler(target, rawFile, mime)
+            }.onSuccess {
+                busyMessage = null
+                onDismiss()
+            }.onFailure {
+                busyMessage = null
+                errorMessage = describe(it)
+            }
+        }
+    }
+
     ModalBottomSheet(onDismissRequest = { if (busyMessage == null) onDismiss() }) {
         Column(
             modifier = Modifier
@@ -286,6 +310,13 @@ fun ResourceActionSheet(
                     if (target.kind == ResourceTarget.Kind.Image) "保存到相册" else "保存到设备",
                     enabled = busyMessage == null,
                 ) { runSave() }
+                if (onTranscribeAudio != null &&
+                    SpeechTranscriptionService.isTranscribableAttachment(target.filename, null)
+                ) {
+                    ActionItem(Icons.Default.GraphicEq, "语音转文字", enabled = busyMessage == null) {
+                        runTranscribe()
+                    }
+                }
 
                 if (canMutate) {
                     ActionItem(Icons.Default.Edit, "重命名", enabled = busyMessage == null) {

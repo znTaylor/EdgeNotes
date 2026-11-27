@@ -137,6 +137,28 @@ class OutboxStore(private val db: AppDatabase) {
     suspend fun discard(scope: String, id: String) = dao.delete(scope, id)
     suspend fun hasPending(scope: String, memoId: String) = dao.hasPending(scope, memoId)
     fun observe(scope: String) = dao.observeAll(scope)
+    fun observeForMemo(scope: String, memoId: String) = dao.observeForMemo(scope, memoId)
+
+    /** Rebases a conflicting local update onto [serverMemo] so the next sync overwrites with the local body. */
+    suspend fun rebaseConflictToKeepLocal(scope: String, item: OutboxEntity, serverMemo: MemoDetail) = db.withTransaction {
+        val row = dao.get(scope, item.id) ?: return@withTransaction
+        if (row.kind != KIND_UPDATE) return@withTransaction
+        val rebased = row.updatePayload().copy(
+            expectedRevision = serverMemo.revision,
+            expectedContentHash = serverMemo.contentHash,
+        )
+        dao.upsert(
+            row.copy(
+                payloadJson = EdgeJson.encodeToString(MemoUpdatePayload.serializer(), rebased),
+                status = STATUS_PENDING,
+                attemptCount = 0,
+                lastError = null,
+                nextAttemptAt = null,
+                updatedAt = System.currentTimeMillis(),
+                version = row.version + 1,
+            ),
+        )
+    }
 
     /**
      * Converts a `local:` create item into an active `syncing` update item after the server memo

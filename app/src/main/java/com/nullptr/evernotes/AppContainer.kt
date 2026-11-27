@@ -4,6 +4,8 @@ import android.content.Context
 import com.nullptr.evernotes.data.AuthRepository
 import com.nullptr.evernotes.data.NotesRepository
 import com.nullptr.evernotes.data.ai.AiService
+import com.nullptr.evernotes.data.ai.CompanionService
+import com.nullptr.evernotes.data.ai.SpeechTranscriptionService
 import com.nullptr.evernotes.data.api.ApiClient
 import com.nullptr.evernotes.data.api.SessionFailureListener
 import com.nullptr.evernotes.data.db.AppDatabase
@@ -108,6 +110,8 @@ class AppContainer(context: Context) {
     val notes = NotesRepository(db, local, outbox, pendingResources, resourceCache, sync, ::clientFor)
     val auth = AuthRepository(sessions, ::anonymousClient, ::clientFor)
     val ai = AiService(http, ::clientFor)
+    val companion = CompanionService(http, ::clientFor) { sync.requestSync(300) }
+    val speech = SpeechTranscriptionService(http, ::clientFor)
 
     suspend fun onStartup() {
         outbox.resetStaleSyncing()

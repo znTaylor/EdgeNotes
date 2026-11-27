@@ -1,5 +1,6 @@
 package com.nullptr.evernotes.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,24 +20,33 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomAppBar
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -87,6 +97,7 @@ import com.nullptr.evernotes.data.db.MemoListRow
 import com.nullptr.evernotes.ui.common.NotebookPickerSheet
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
+import com.nullptr.evernotes.ui.note.TagPickerSheet
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
 import kotlinx.coroutines.launch
 
@@ -96,6 +107,7 @@ fun HomeScreen(
     vm: HomeViewModel,
     onOpenNote: (id: String, edit: Boolean) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenCompanion: () -> Unit = {},
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -123,6 +135,26 @@ fun HomeScreen(
     var showTemplatePicker by remember { mutableStateOf(false) }
     var moveMemoTarget by remember { mutableStateOf<MemoListRow?>(null) }
     var confirmEmptyTrash by remember { mutableStateOf(false) }
+
+    // Multi-select batch state
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchMovePicker by remember { mutableStateOf(false) }
+    var showBatchTagPicker by remember { mutableStateOf(false) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
+    var confirmBatchPermDelete by remember { mutableStateOf(false) }
+
+    fun exitSelection() {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
+
+    fun toggleSelect(id: String) {
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+    }
+
+    LaunchedEffect(section) { exitSelection() }
+    BackHandler(enabled = selectionMode) { exitSelection() }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(Unit) { vm.openNote.collect { onOpenNote(it, true) } }
@@ -153,6 +185,10 @@ fun HomeScreen(
                         vm.selectTag(null)
                         vm.selectAll()
                         scope.launch { drawerState.close() }
+                    },
+                    onOpenCompanion = {
+                        scope.launch { drawerState.close() }
+                        onOpenCompanion()
                     },
                     onOpenTags = {
                         scope.launch { drawerState.close() }
@@ -188,60 +224,83 @@ fun HomeScreen(
         Scaffold(
             topBar = {
                 Column {
-                    TopAppBar(
-                        navigationIcon = {
-                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                Icon(Icons.Default.Menu, contentDescription = "打开菜单")
-                            }
-                        },
-                        title = {
-                            if (searching) {
-                                TextField(
-                                    value = query,
-                                    onValueChange = { vm.query.value = it },
-                                    placeholder = { Text(if (inTrash) "在回收站中搜索" else "搜索标题、正文、标签") },
-                                    singleLine = true,
-                                    colors = TextFieldDefaults.colors(
-                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                    ),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            } else {
-                                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        },
-                        actions = {
-                            if (!inTrash && !searching) {
-                                IconButton(onClick = { showTagFilterSheet = true }) {
-                                    Icon(
-                                        Icons.Default.Tag,
-                                        contentDescription = "按标签筛选",
-                                        tint = if (selectedTag != null) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
+                    if (selectionMode) {
+                        TopAppBar(
+                            navigationIcon = {
+                                IconButton(onClick = ::exitSelection) {
+                                    Icon(Icons.Default.Close, contentDescription = "退出多选")
+                                }
+                            },
+                            title = { Text("已选 ${selectedIds.size} 项") },
+                            actions = {
+                                val allVisibleIds = remember(memos) { memos.map { it.id }.toSet() }
+                                val allSelected = allVisibleIds.isNotEmpty() && selectedIds.containsAll(allVisibleIds)
+                                IconButton(onClick = {
+                                    selectedIds = if (allSelected) emptySet() else allVisibleIds
+                                }) {
+                                    Icon(Icons.Default.SelectAll, contentDescription = if (allSelected) "取消全选" else "全选")
+                                }
+                            },
+                        )
+                    } else {
+                        TopAppBar(
+                            navigationIcon = {
+                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                    Icon(Icons.Default.Menu, contentDescription = "打开菜单")
+                                }
+                            },
+                            title = {
+                                if (searching) {
+                                    TextField(
+                                        value = query,
+                                        onValueChange = { vm.query.value = it },
+                                        placeholder = { Text(if (inTrash) "在回收站中搜索" else "搜索标题、正文、标签") },
+                                        singleLine = true,
+                                        colors = TextFieldDefaults.colors(
+                                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
+                                } else {
+                                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                IconButton(onClick = { showTemplatePicker = true }) {
-                                    Icon(Icons.Default.GridView, contentDescription = "从模板新建")
+                            },
+                            actions = {
+                                if (!inTrash && !searching) {
+                                    IconButton(onClick = onOpenCompanion) {
+                                        Icon(Icons.Default.AutoAwesome, contentDescription = "AI 伴侣")
+                                    }
+                                    IconButton(onClick = { showTagFilterSheet = true }) {
+                                        Icon(
+                                            Icons.Default.Tag,
+                                            contentDescription = "按标签筛选",
+                                            tint = if (selectedTag != null) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                    IconButton(onClick = { showTemplatePicker = true }) {
+                                        Icon(Icons.Default.GridView, contentDescription = "从模板新建")
+                                    }
                                 }
-                            }
-                            if (inTrash && !searching && memos.isNotEmpty()) {
-                                IconButton(onClick = { confirmEmptyTrash = true }) {
-                                    Icon(Icons.Default.DeleteSweep, contentDescription = "清空回收站")
+                                if (inTrash && !searching && memos.isNotEmpty()) {
+                                    IconButton(onClick = { confirmEmptyTrash = true }) {
+                                        Icon(Icons.Default.DeleteSweep, contentDescription = "清空回收站")
+                                    }
                                 }
-                            }
-                            IconButton(onClick = {
-                                if (searching) vm.query.value = ""
-                                searching = !searching
-                            }) {
-                                Icon(if (searching) Icons.Default.Close else Icons.Default.Search, contentDescription = "搜索")
-                            }
-                        },
-                    )
-                    if (!inTrash && selectedTag != null) {
+                                IconButton(onClick = {
+                                    if (searching) vm.query.value = ""
+                                    searching = !searching
+                                }) {
+                                    Icon(if (searching) Icons.Default.Close else Icons.Default.Search, contentDescription = "搜索")
+                                }
+                            },
+                        )
+                    }
+                    if (!inTrash && !selectionMode && selectedTag != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -274,9 +333,77 @@ fun HomeScreen(
                 }
             },
             floatingActionButton = {
-                if (!inTrash) {
+                if (!inTrash && !selectionMode) {
                     FloatingActionButton(onClick = vm::createNote) {
                         Icon(Icons.Default.Add, contentDescription = "新建笔记")
+                    }
+                }
+            },
+            bottomBar = {
+                if (selectionMode) {
+                    val hasSelection = selectedIds.isNotEmpty()
+                    BottomAppBar {
+                        if (inTrash) {
+                            TextButton(
+                                enabled = hasSelection,
+                                onClick = {
+                                    val ids = selectedIds.toList()
+                                    vm.batchRestoreNotes(ids) { exitSelection() }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Default.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("恢复")
+                            }
+                            TextButton(
+                                enabled = hasSelection,
+                                onClick = { confirmBatchPermDelete = true },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    Icons.Default.DeleteForever,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("彻底删除", color = MaterialTheme.colorScheme.error)
+                            }
+                        } else {
+                            TextButton(
+                                enabled = hasSelection,
+                                onClick = { showBatchMovePicker = true },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("移动")
+                            }
+                            TextButton(
+                                enabled = hasSelection,
+                                onClick = { showBatchTagPicker = true },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Default.Label, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("加标签")
+                            }
+                            TextButton(
+                                enabled = hasSelection,
+                                onClick = { confirmBatchDelete = true },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("删除", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                 }
             },
@@ -322,7 +449,19 @@ fun HomeScreen(
                                 memo = memo,
                                 notebookName = if (showNbName) notebooks.firstOrNull { it.id == memo.notebookId }?.name else null,
                                 inTrash = inTrash,
-                                onClick = { onOpenNote(memo.id, false) },
+                                selectionMode = selectionMode,
+                                isSelected = memo.id in selectedIds,
+                                onClick = {
+                                    if (selectionMode) toggleSelect(memo.id) else onOpenNote(memo.id, false)
+                                },
+                                onLongClick = {
+                                    if (!selectionMode) {
+                                        selectionMode = true
+                                        selectedIds = setOf(memo.id)
+                                    } else {
+                                        toggleSelect(memo.id)
+                                    }
+                                },
                                 onTogglePin = { vm.togglePin(memo.id) },
                                 onMove = { moveMemoTarget = memo },
                                 onDelete = { vm.deleteNote(memo.id) },
@@ -448,6 +587,66 @@ fun HomeScreen(
             onDismiss = { moveMemoTarget = null },
         )
     }
+
+    if (showBatchMovePicker) {
+        NotebookPickerSheet(
+            title = "批量移动到笔记本 (${selectedIds.size})",
+            notebooks = notebooks,
+            selectedNotebookId = selectedNotebookId,
+            onSelect = { nb ->
+                val ids = selectedIds.toList()
+                vm.batchMoveNotes(ids, nb.id) { exitSelection() }
+            },
+            onDismiss = { showBatchMovePicker = false },
+        )
+    }
+
+    if (showBatchTagPicker) {
+        TagPickerSheet(
+            initialTags = emptyList(),
+            allTags = tags,
+            onConfirm = { picked ->
+                val ids = selectedIds.toList()
+                showBatchTagPicker = false
+                if (picked.isNotEmpty()) {
+                    vm.batchAddTags(ids, picked) { exitSelection() }
+                } else {
+                    exitSelection()
+                }
+            },
+            onDismiss = { showBatchTagPicker = false },
+        )
+    }
+
+    if (confirmBatchDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmBatchDelete = false },
+            title = { Text("移到回收站？") },
+            text = { Text("确定将选中的 ${selectedIds.size} 条笔记移到回收站吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBatchDelete = false
+                    vm.batchDeleteNotes(selectedIds.toList()) { exitSelection() }
+                }) { Text("删除") }
+            },
+            dismissButton = { TextButton(onClick = { confirmBatchDelete = false }) { Text("取消") } },
+        )
+    }
+
+    if (confirmBatchPermDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmBatchPermDelete = false },
+            title = { Text("彻底删除选中笔记？") },
+            text = { Text("将永久删除选中的 ${selectedIds.size} 条笔记，此操作无法恢复（需联网）。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBatchPermDelete = false
+                    vm.batchPermanentDeleteNotes(selectedIds.toList()) { exitSelection() }
+                }) { Text("彻底删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmBatchPermDelete = false }) { Text("取消") } },
+        )
+    }
 }
 
 @Composable
@@ -483,7 +682,10 @@ private fun MemoRow(
     memo: MemoListRow,
     notebookName: String?,
     inTrash: Boolean,
+    selectionMode: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onTogglePin: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
@@ -494,58 +696,79 @@ private fun MemoRow(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmPermanentDelete by remember { mutableStateOf(false) }
     Box {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .combinedClickable(onClick = onClick, onLongClick = { menu = true })
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (memo.isPinned && !inTrash) {
-                    Icon(Icons.Default.PushPin, contentDescription = "置顶", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(4.dp))
-                }
-                Text(
-                    displayTitle(memo.title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = LocalNoteFontFamily.current,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (memo.hasPending) {
-                    Icon(Icons.Default.CloudOff, contentDescription = "未同步", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.outline)
-                }
-                if (inTrash) {
-                    IconButton(onClick = { menu = true }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "回收站操作", modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-            if (memo.excerpt.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    memo.excerpt,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = LocalNoteFontFamily.current,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            val timeText = if (inTrash) {
-                "删除于 ${formatRelative(memo.deletedAt ?: memo.updatedAt)}"
+        Surface(
+            color = if (selectionMode && isSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
             } else {
-                formatRelative(memo.updatedAt)
+                Color.Transparent
+            },
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onClick() },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (memo.isPinned && !inTrash) {
+                            Icon(Icons.Default.PushPin, contentDescription = "置顶", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            displayTitle(memo.title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = LocalNoteFontFamily.current,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (memo.hasPending) {
+                            Icon(Icons.Default.CloudOff, contentDescription = "未同步", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.outline)
+                        }
+                        if (!selectionMode) {
+                            IconButton(onClick = { menu = true }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "笔记操作", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    if (memo.excerpt.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            memo.excerpt,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = LocalNoteFontFamily.current,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    val timeText = if (inTrash) {
+                        "删除于 ${formatRelative(memo.deletedAt ?: memo.updatedAt)}"
+                    } else {
+                        formatRelative(memo.updatedAt)
+                    }
+                    val meta = listOfNotNull(
+                        timeText,
+                        notebookName,
+                        memo.tagsText.takeIf { it.isNotBlank() }?.split(" ")?.joinToString(" ") { "#$it" },
+                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                    Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                }
             }
-            val meta = listOfNotNull(
-                timeText,
-                notebookName,
-                memo.tagsText.takeIf { it.isNotBlank() }?.split(" ")?.joinToString(" ") { "#$it" },
-            ).filter { it.isNotBlank() }.joinToString(" · ")
-            Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (inTrash) {
@@ -562,6 +785,10 @@ private fun MemoRow(
                 DropdownMenuItem(
                     text = { Text("移动到笔记本") },
                     onClick = { menu = false; onMove() },
+                )
+                DropdownMenuItem(
+                    text = { Text("多选批量操作") },
+                    onClick = { menu = false; onLongClick() },
                 )
                 DropdownMenuItem(
                     text = { Text("删除") },
@@ -606,6 +833,7 @@ private fun NotebookDrawer(
     selectedTag: String?,
     expanded: Set<String>,
     onSelectAll: () -> Unit,
+    onOpenCompanion: () -> Unit,
     onOpenTags: () -> Unit,
     onSelectTrash: () -> Unit,
     onNewFromTemplate: () -> Unit,
@@ -627,6 +855,13 @@ private fun NotebookDrawer(
             badge = { Text(totalCount.toString()) },
             selected = section is HomeSection.All && selectedTag == null,
             onClick = onSelectAll,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        NavigationDrawerItem(
+            label = { Text("AI 伴侣") },
+            icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
+            selected = false,
+            onClick = onOpenCompanion,
             modifier = Modifier.padding(horizontal = 12.dp),
         )
         NavigationDrawerItem(

@@ -320,4 +320,59 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 .onFailure { _messages.emit("移除标签失败：${describe(it)}") }
         }
     }
+
+    fun batchMoveNotes(memoIds: List<String>, targetNotebookId: String, onDone: () -> Unit) {
+        val s = sessionState.value ?: return
+        if (memoIds.isEmpty()) return
+        viewModelScope.launch {
+            val res = repo.batchMoveMemos(s, memoIds, targetNotebookId)
+            if (res.failed == 0) _messages.emit("已移动 ${res.succeeded} 条笔记")
+            else _messages.emit("移动完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条")
+            onDone()
+        }
+    }
+
+    fun batchAddTags(memoIds: List<String>, tagsToAdd: List<String>, onDone: () -> Unit) {
+        val s = sessionState.value ?: return
+        if (memoIds.isEmpty() || tagsToAdd.isEmpty()) return
+        viewModelScope.launch {
+            val res = repo.batchAddTagsToMemos(s, memoIds, tagsToAdd)
+            if (res.failed == 0) _messages.emit("已为 ${res.succeeded} 条笔记添加标签")
+            else _messages.emit("批量加标签完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条")
+            onDone()
+        }
+    }
+
+    fun batchDeleteNotes(memoIds: List<String>, onDone: () -> Unit) {
+        val s = sessionState.value ?: return
+        if (memoIds.isEmpty()) return
+        viewModelScope.launch {
+            val res = repo.batchDeleteMemos(s, memoIds)
+            if (res.failed == 0) _messages.emit("已将 ${res.succeeded} 条笔记移入回收站")
+            else _messages.emit("批量删除完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条")
+            onDone()
+        }
+    }
+
+    fun batchRestoreNotes(memoIds: List<String>, onDone: () -> Unit) {
+        val s = sessionState.value ?: return
+        if (memoIds.isEmpty()) return
+        viewModelScope.launch {
+            val res = repo.batchRestoreMemos(s, memoIds)
+            if (res.failed == 0) _messages.emit("已恢复 ${res.succeeded} 条笔记")
+            else _messages.emit("批量恢复完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条")
+            onDone()
+        }
+    }
+
+    fun batchPermanentDeleteNotes(memoIds: List<String>, onDone: () -> Unit) {
+        val s = sessionState.value ?: return
+        if (memoIds.isEmpty()) return
+        viewModelScope.launch {
+            val res = repo.batchPermanentDeleteMemos(s, memoIds)
+            if (res.failed == 0) _messages.emit("已彻底删除 ${res.succeeded} 条笔记")
+            else _messages.emit("批量彻底删除完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条")
+            onDone()
+        }
+    }
 }

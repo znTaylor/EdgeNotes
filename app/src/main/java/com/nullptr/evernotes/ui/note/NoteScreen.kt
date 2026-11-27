@@ -31,13 +31,20 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,6 +73,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,10 +98,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.BuildConfig
+import com.nullptr.evernotes.data.db.OutboxEntity
 import com.nullptr.evernotes.editor.AiEditorSelection
+import com.nullptr.evernotes.editor.ImageExportBuffer
 import com.nullptr.evernotes.editor.NoteEditorView
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
+import com.nullptr.evernotes.ui.common.ConflictResolutionDialog
 import com.nullptr.evernotes.ui.common.NotebookPickerSheet
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
@@ -101,6 +112,9 @@ import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 
 private data class ImagePreviewState(val source: String, val alt: String)
@@ -113,6 +127,7 @@ fun NoteScreen(
     container: AppContainer,
     onBack: () -> Unit,
     onOpenNote: (String) -> Unit = {},
+    onOpenCompanion: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
@@ -121,6 +136,7 @@ fun NoteScreen(
     val request by vm.request.collectAsState()
     val notebooks by vm.notebooks.collectAsState()
     val allTags by vm.allTags.collectAsState()
+    val outboxItem by vm.outboxItem.collectAsState()
 
     var editorView by remember { mutableStateOf<NoteEditorView?>(null) }
     var ready by remember { mutableStateOf(false) }
@@ -143,6 +159,22 @@ fun NoteScreen(
     var activeResourceTarget by remember { mutableStateOf<ResourceTarget?>(null) }
     var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingSaveAsFile by remember { mutableStateOf<Pair<File, String>?>(null) }
+    var pendingSaveMarkdown by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchMatchIndex by remember { mutableIntStateOf(0) }
+    var searchMatchCount by remember { mutableIntStateOf(0) }
+
+    var showShareSheet by remember { mutableStateOf(false) }
+    var shareMarkdownSnapshot by remember { mutableStateOf("") }
+    val imageExportBuffer = remember { ImageExportBuffer() }
+    var exportingImage by remember { mutableStateOf(false) }
+    var imageExportResult by remember { mutableStateOf<ImageExportBuffer.Result?>(null) }
+    var pendingImageIntent by remember { mutableStateOf(ExportImageIntent.Share) }
+
+    var showVoiceSheet by remember { mutableStateOf(false) }
+    var showConflictDialog by remember { mutableStateOf(false) }
 
     val currentVm by rememberUpdatedState(vm)
 
@@ -213,6 +245,28 @@ fun NoteScreen(
         }
     }
 
+    val saveMarkdownLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown"),
+    ) { uri ->
+        val pending = pendingSaveMarkdown
+        pendingSaveMarkdown = null
+        if (uri != null && pending != null) {
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(pending.second.toByteArray(Charsets.UTF_8))
+                        } ?: error("无法写入目标文件")
+                    }
+                }.onSuccess {
+                    Toast.makeText(context, "已导出：${pending.first}", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(Unit) {
         vm.notices.collect { notice ->
@@ -252,6 +306,9 @@ fun NoteScreen(
             view.requestFocus()
             view.focusEnd()
         }
+        if (showSearchBar && searchQuery.isNotBlank()) {
+            view.search(searchQuery, searchMatchIndex)
+        }
     }
 
     fun leave() {
@@ -268,9 +325,23 @@ fun NoteScreen(
         }
     }
 
+    fun toggleSearchBar() {
+        if (showSearchBar) {
+            showSearchBar = false
+            searchQuery = ""
+            searchMatchIndex = 0
+            searchMatchCount = 0
+            editorView?.search("", 0)
+        } else {
+            showSearchBar = true
+        }
+    }
+
     BackHandler {
         if (vm.uploadProgress != null) {
             vm.showMessage("正在处理附件，请稍候…")
+        } else if (showSearchBar) {
+            toggleSearchBar()
         } else if (vm.editing) {
             scope.launch { vm.finishEditing(editorView?.snapshot()) }
         } else {
@@ -318,6 +389,14 @@ fun NoteScreen(
         }
     }
 
+    fun openShareSheet() {
+        if (memo == null || isTrashed) return
+        scope.launch {
+            shareMarkdownSnapshot = vm.currentMarkdownForAi { editorView?.snapshot() }
+            showShareSheet = true
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -328,6 +407,12 @@ fun NoteScreen(
                 actions = {
                     if (vm.editing) {
                         if (memo != null && !isTrashed) {
+                            IconButton(
+                                onClick = ::toggleSearchBar,
+                                enabled = ready,
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = "页内查找")
+                            }
                             IconButton(
                                 onClick = ::openAiAssistant,
                                 enabled = !openingAi && vm.uploadProgress == null,
@@ -348,15 +433,21 @@ fun NoteScreen(
                             Icon(Icons.Default.Check, contentDescription = "完成")
                         }
                     } else if (memo != null) {
+                        IconButton(
+                            onClick = ::toggleSearchBar,
+                            enabled = ready,
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = "页内查找")
+                        }
                         if (!isTrashed) {
+                            IconButton(onClick = ::openShareSheet) {
+                                Icon(Icons.Default.Share, contentDescription = "分享与导出")
+                            }
                             IconButton(
                                 onClick = ::openAiAssistant,
                                 enabled = !openingAi,
                             ) {
                                 Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
-                            }
-                            IconButton(onClick = ::openRevisions) {
-                                Icon(Icons.Default.History, contentDescription = "历史版本")
                             }
                             IconButton(onClick = vm::startEditing, enabled = vm.readOnlyReason == null) {
                                 Icon(Icons.Default.Edit, contentDescription = "编辑")
@@ -381,6 +472,16 @@ fun NoteScreen(
                                         onClick = { menu = false; confirmPermanentDelete = true },
                                     )
                                 } else {
+                                    DropdownMenuItem(
+                                        text = { Text("分享与导出") },
+                                        onClick = { menu = false; openShareSheet() },
+                                    )
+                                    if (vm.currentSession != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("语音速记") },
+                                            onClick = { menu = false; showVoiceSheet = true },
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text(if (memo.isPinned) "取消置顶" else "置顶") },
                                         onClick = { menu = false; vm.togglePin() },
@@ -417,6 +518,95 @@ fun NoteScreen(
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            if (showSearchBar) {
+                Surface(
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { q ->
+                                searchQuery = q
+                                searchMatchIndex = 0
+                                if (q.isBlank()) {
+                                    searchMatchCount = 0
+                                    editorView?.search("", 0)
+                                } else {
+                                    editorView?.search(q, 0)
+                                }
+                            },
+                            placeholder = { Text("在笔记内查找…") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (searchMatchCount > 0) "${searchMatchIndex + 1}/$searchMatchCount"
+                            else if (searchQuery.isNotBlank()) "0/0"
+                            else "",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        IconButton(
+                            enabled = searchMatchCount > 0,
+                            onClick = {
+                                val prev = (searchMatchIndex - 1 + searchMatchCount) % searchMatchCount
+                                editorView?.search(searchQuery, prev)
+                            },
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = "上一个匹配")
+                        }
+                        IconButton(
+                            enabled = searchMatchCount > 0,
+                            onClick = {
+                                val next = (searchMatchIndex + 1) % searchMatchCount
+                                editorView?.search(searchQuery, next)
+                            },
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "下一个匹配")
+                        }
+                        IconButton(onClick = ::toggleSearchBar) {
+                            Icon(Icons.Default.Close, contentDescription = "关闭查找")
+                        }
+                    }
+                }
+            }
+
+            if (outboxItem?.status == OutboxEntity.STATUS_CONFLICT) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.WarningAmber,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "该笔记与服务器版本存在同步冲突",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { showConflictDialog = true }) {
+                            Text("解决冲突")
+                        }
+                    }
+                }
+            }
             if (isTrashed) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -567,6 +757,15 @@ fun NoteScreen(
                                         activeResourceTarget = it
                                     }
                                 }
+                                override fun onSearchResult(count: Int, index: Int) {
+                                    searchMatchCount = count
+                                    searchMatchIndex = if (count > 0) index.coerceIn(0, count - 1) else 0
+                                }
+                                override fun onImageExportEvent(type: String, payload: JsonObject) {
+                                    val res = imageExportBuffer.consume(type, payload) ?: return
+                                    exportingImage = false
+                                    imageExportResult = res
+                                }
                             }
                             editorView = view
                         }
@@ -634,6 +833,17 @@ fun NoteScreen(
                         }
                     },
                 )
+                if (currentVm.currentSession != null) {
+                    InsertOptionRow(
+                        icon = Icons.Default.Mic,
+                        title = "语音速记",
+                        subtitle = "录音并自动转写为文字，可选附带音频",
+                        onClick = {
+                            showInsertSheet = false
+                            showVoiceSheet = true
+                        },
+                    )
+                }
             }
         }
     }
@@ -693,11 +903,83 @@ fun NoteScreen(
             onAddTag = { tag ->
                 vm.addSuggestedTag(tag) { editorView?.snapshot() }
             },
+            onOpenCompanion = {
+                showAiSheet = false
+                onOpenCompanion(memo.id)
+            },
             onDismiss = { showAiSheet = false },
         )
     }
 
     val currentSession = vm.currentSession
+    if (showShareSheet && memo != null && currentSession != null) {
+        ShareAndExportSheet(
+            container = container,
+            session = currentSession,
+            memo = memo,
+            notebookName = notebooks.firstOrNull { it.id == memo.notebookId }?.name ?: "笔记本",
+            markdownForExport = shareMarkdownSnapshot,
+            canExportLongImage = !vm.editing && ready,
+            exportingImage = exportingImage,
+            exportedImageResult = imageExportResult,
+            pendingImageIntent = pendingImageIntent,
+            onConsumeExportResult = { imageExportResult = null },
+            onRequestExportImage = { requestJson, intent ->
+                val reqId = requestJson["requestId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                pendingImageIntent = intent
+                exportingImage = true
+                imageExportResult = null
+                imageExportBuffer.start(reqId)
+                editorView?.exportNoteImage(requestJson)
+            },
+            onRequestSaveImage = { file, suggestedName, _ ->
+                pendingSaveAsFile = file to suggestedName
+                saveAsLauncher.launch(suggestedName)
+            },
+            onRequestSaveMarkdown = { suggestedName, markdown ->
+                pendingSaveMarkdown = suggestedName to markdown
+                saveMarkdownLauncher.launch(suggestedName)
+            },
+            onDismiss = {
+                if (exportingImage) {
+                    imageExportBuffer.cancel()
+                    exportingImage = false
+                }
+                showShareSheet = false
+            },
+        )
+    }
+
+    if (showVoiceSheet && currentSession != null) {
+        VoiceNoteSheet(
+            container = container,
+            session = currentSession,
+            canInsertIntoCurrentNote = memo != null && !isTrashed && vm.readOnlyReason == null,
+            onInsertIntoNote = { transcript, audioFile ->
+                showVoiceSheet = false
+                vm.insertVoiceNote(context, transcript, audioFile) { editorView?.snapshot() }
+            },
+            onCreateNewNote = { transcript, audioFile ->
+                showVoiceSheet = false
+                vm.saveVoiceAsNewNote(context, transcript, audioFile)
+            },
+            onDismiss = { showVoiceSheet = false },
+        )
+    }
+
+    val activeConflict = outboxItem
+    if (showConflictDialog && currentSession != null && activeConflict != null) {
+        ConflictResolutionDialog(
+            session = currentSession,
+            item = activeConflict,
+            repo = vm.repo,
+            onResolved = { message ->
+                showConflictDialog = false
+                vm.showMessage(message)
+            },
+            onDismiss = { showConflictDialog = false },
+        )
+    }
     if (showRevisions && memo != null && currentSession != null) {
         RevisionsDialog(
             session = currentSession,
@@ -836,6 +1118,11 @@ fun NoteScreen(
                 vm.deleteResource(resTarget) { editorView?.snapshot() }
                 imagePreview = null
             },
+            onTranscribeAudio = if (!isTrashed && vm.readOnlyReason == null && currentSession != null) {
+                { resTarget, rawFile, mimeType ->
+                    vm.transcribeResource(resTarget, rawFile, mimeType) { editorView?.snapshot() }
+                }
+            } else null,
             onDismiss = { activeResourceTarget = null },
         )
     }

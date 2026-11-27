@@ -41,8 +41,10 @@ import com.nullptr.evernotes.BuildConfig
 import com.nullptr.evernotes.data.db.OutboxEntity
 import com.nullptr.evernotes.data.sync.createPayload
 import com.nullptr.evernotes.data.sync.updatePayload
+import com.nullptr.evernotes.ui.common.ConflictResolutionDialog
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
+import com.nullptr.evernotes.ui.note.AiPromptsManagerDialog
 import com.nullptr.evernotes.ui.theme.NoteFont
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.RadioButton
@@ -55,7 +57,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class SettingsViewModel(private val container: AppContainer) : ViewModel() {
+class SettingsViewModel(val container: AppContainer) : ViewModel() {
     val session = container.sessions.session
     val sync = container.sync.state
 
@@ -117,6 +119,8 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
     val pendingResources by vm.pendingResourceCount.collectAsState()
     val compressImages by vm.compressImages.collectAsState()
     var confirmLogout by remember { mutableStateOf(false) }
+    var conflictTarget by remember { mutableStateOf<OutboxEntity?>(null) }
+    var showPromptsManager by remember { mutableStateOf(false) }
     val uri = LocalUriHandler.current
 
     Scaffold(
@@ -155,7 +159,13 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             }
             if (outbox.isNotEmpty()) {
                 item { Text("未同步的修改", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp)) }
-                items(outbox, key = { it.id }) { item -> OutboxRow(item, onDiscard = { vm.discard(item) }) }
+                items(outbox, key = { it.id }) { item ->
+                    OutboxRow(
+                        item = item,
+                        onResolveConflict = { conflictTarget = item },
+                        onDiscard = { vm.discard(item) },
+                    )
+                }
             }
             item {
                 Section("图片与附件") {
@@ -203,6 +213,20 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 }
             }
             item {
+                Section("AI 助手") {
+                    Text(
+                        "管理笔记内 AI 快捷指令（自定义模板与默认模板同步自服务器）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        enabled = session != null,
+                        onClick = { showPromptsManager = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("管理 AI 提示词模板") }
+                }
+            }
+            item {
                 Section("关于") {
                     Line("版本", BuildConfig.VERSION_NAME)
                     Text(
@@ -235,6 +259,26 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } },
         )
     }
+
+    val currentSession = session
+    val activeConflict = conflictTarget
+    if (activeConflict != null && currentSession != null) {
+        ConflictResolutionDialog(
+            session = currentSession,
+            item = activeConflict,
+            repo = vm.container.notes,
+            onResolved = { conflictTarget = null },
+            onDismiss = { conflictTarget = null },
+        )
+    }
+
+    if (showPromptsManager && currentSession != null) {
+        AiPromptsManagerDialog(
+            container = vm.container,
+            session = currentSession,
+            onDismiss = { showPromptsManager = false },
+        )
+    }
 }
 
 @Composable
@@ -256,11 +300,16 @@ private fun Line(label: String, value: String) {
 }
 
 @Composable
-private fun OutboxRow(item: OutboxEntity, onDiscard: () -> Unit) {
+private fun OutboxRow(
+    item: OutboxEntity,
+    onResolveConflict: () -> Unit,
+    onDiscard: () -> Unit,
+) {
     var confirm by remember { mutableStateOf(false) }
     val title = runCatching {
         if (item.kind == OutboxEntity.KIND_CREATE) item.createPayload().title else item.updatePayload().title
     }.getOrDefault("")
+    val isConflict = item.status == OutboxEntity.STATUS_CONFLICT
     val status = when (item.status) {
         OutboxEntity.STATUS_PENDING -> "等待上传"
         OutboxEntity.STATUS_SYNCING -> "上传中"
@@ -273,10 +322,15 @@ private fun OutboxRow(item: OutboxEntity, onDiscard: () -> Unit) {
             Text(
                 "${if (item.kind == OutboxEntity.KIND_CREATE) "新建" else "修改"} · $status · 尝试 ${item.attemptCount} 次",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.outline,
+                color = if (isConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
             )
             item.lastError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            TextButton(onClick = { confirm = true }, modifier = Modifier.align(Alignment.End)) { Text("放弃此修改") }
+            Row(modifier = Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isConflict) {
+                    Button(onClick = onResolveConflict) { Text("解决冲突") }
+                }
+                TextButton(onClick = { confirm = true }) { Text("放弃此修改") }
+            }
         }
     }
     if (confirm) {

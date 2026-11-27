@@ -72,6 +72,15 @@ keyPassword=...
 然后 `./gradlew :app:assembleRelease`，输出 `app/build/outputs/apk/release/app-release.apk`。
 没有签名配置时会生成未签名的 APK。
 
+正式签名证书（`CN=EdgeNotes, O=nullptr`，RSA 4096，PKCS12）的 SHA-256 指纹：
+
+```
+d4f60b434d7786488b36d1d07961a0d4bb9b72fb64b0cb7ca79ac49a91b92690
+```
+
+校验已发布的 APK：`apksigner verify --print-certs app-release.apk`，指纹应与上面一致。
+密钥丢失后无法再发布可覆盖升级的版本，务必把 `~/.config/edgenotes/` 备份到仓库以外的安全位置。
+
 ## 更新上游
 
 ```sh

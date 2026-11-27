@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
@@ -98,6 +100,7 @@ import com.nullptr.evernotes.ui.common.NotebookPickerSheet
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
 import com.nullptr.evernotes.ui.note.TagPickerSheet
+import com.nullptr.evernotes.ui.theme.LocalDarkTheme
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
 import kotlinx.coroutines.launch
 
@@ -217,6 +220,7 @@ fun HomeScreen(
                         scope.launch { drawerState.close() }
                         onOpenSettings()
                     },
+                    onToggleDarkMode = vm::toggleDarkMode,
                 )
             }
         },
@@ -843,11 +847,26 @@ private fun NotebookDrawer(
     onRenameNotebook: (Notebook) -> Unit,
     onDeleteNotebook: (Notebook) -> Unit,
     onSettings: () -> Unit,
+    onToggleDarkMode: (currentlyDark: Boolean) -> Unit,
 ) {
+    val isDark = LocalDarkTheme.current
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
-            Text(userName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(baseUrl.removePrefix("https://"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 12.dp, top = 20.dp, bottom = 20.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(userName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(baseUrl.removePrefix("https://"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            IconButton(onClick = { onToggleDarkMode(isDark) }) {
+                Icon(
+                    imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                    contentDescription = if (isDark) "切换到浅色模式" else "切换到深色模式",
+                )
+            }
         }
         NavigationDrawerItem(
             label = { Text("全部笔记") },

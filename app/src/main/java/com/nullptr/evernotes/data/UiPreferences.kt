@@ -1,6 +1,8 @@
 package com.nullptr.evernotes.data
 
 import android.content.Context
+import com.nullptr.evernotes.ui.theme.AppTheme
+import com.nullptr.evernotes.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +17,22 @@ class UiPreferences(context: Context) {
     fun setCompressImages(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_COMPRESS_IMAGES, enabled).apply()
         _compressImages.value = enabled
+    }
+
+    private val _themeMode = MutableStateFlow(ThemeMode.fromId(prefs.getString(KEY_THEME_MODE, null)))
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.id).apply()
+        _themeMode.value = mode
+    }
+
+    private val _appTheme = MutableStateFlow(AppTheme.fromId(prefs.getString(KEY_APP_THEME, null)))
+    val appTheme: StateFlow<AppTheme> = _appTheme.asStateFlow()
+
+    fun setAppTheme(theme: AppTheme) {
+        prefs.edit().putString(KEY_APP_THEME, theme.id).apply()
+        _appTheme.value = theme
     }
 
     /** Last notebook chosen in the sidebar; null means "全部笔记". */
@@ -39,5 +57,7 @@ class UiPreferences(context: Context) {
 
     private companion object {
         const val KEY_COMPRESS_IMAGES = "compress_images"
+        const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_APP_THEME = "app_theme"
     }
 }

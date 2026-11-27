@@ -329,6 +329,23 @@ class NoteEditorView(
         )
     }
 
+    /** Injects the active EdgeNotes theme palette into the TipTap editor and viewer. */
+    fun setThemeStyle(spec: com.nullptr.evernotes.ui.theme.EditorThemeSpec) {
+        val attr = if (spec.dark) "dark" else "light"
+        val literal = EdgeJson.encodeToString(kotlinx.serialization.json.JsonPrimitive(spec.toCss()))
+        evaluateJavascript(
+            """
+            (function(){
+              document.documentElement.dataset.theme = '$attr';
+              var el = document.getElementById('edgenotes-theme');
+              if (!el) { el = document.createElement('style'); el.id = 'edgenotes-theme'; document.head.appendChild(el); }
+              el.textContent = $literal;
+            })();
+            """.trimIndent(),
+            null,
+        )
+    }
+
     /** Flushes pending input and returns the current Markdown and TipTap JSON, or null if not ready. */
     suspend fun snapshot(): Pair<String, String>? = suspendCancellableCoroutine { cont ->
         if (!isReady) {

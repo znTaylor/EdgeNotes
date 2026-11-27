@@ -3,7 +3,6 @@ package com.nullptr.evernotes.ui.note
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -266,7 +265,7 @@ fun AiDiffPreview(
     revised: String,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = com.nullptr.evernotes.ui.theme.LocalDarkTheme.current
     val diff = remember(original, revised) { computeLineDiff(original, revised) }
     val chunks = remember(diff) { buildDiffChunks(diff.rows) }
     val expandedChunks = remember(original, revised) { mutableStateMapOf<Int, Boolean>() }

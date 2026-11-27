@@ -10,7 +10,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -108,6 +107,8 @@ import com.nullptr.evernotes.ui.common.ConflictResolutionDialog
 import com.nullptr.evernotes.ui.common.NotebookPickerSheet
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
+import com.nullptr.evernotes.ui.theme.LocalDarkTheme
+import com.nullptr.evernotes.ui.theme.LocalEditorThemeStyle
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -130,7 +131,8 @@ fun NoteScreen(
     onOpenCompanion: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
+    val editorTheme = LocalEditorThemeStyle.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val request by vm.request.collectAsState()
@@ -293,6 +295,9 @@ fun NoteScreen(
     LaunchedEffect(noteFont, ready) {
         if (ready) editorView?.setNoteFont(noteFont)
     }
+    LaunchedEffect(editorTheme, ready) {
+        if (ready) editorView?.setThemeStyle(editorTheme)
+    }
 
     // Push mode and content whenever the request changes and the editor is loaded.
     LaunchedEffect(request?.seq, ready) {
@@ -300,6 +305,7 @@ fun NoteScreen(
         val req = request ?: return@LaunchedEffect
         if (!ready) return@LaunchedEffect
         view.configure(req.mode, dark, "开始输入…")
+        view.setThemeStyle(editorTheme)
         view.setNoteFont(container.noteFonts.selected.value)
         view.setContent(req.decision)
         if (req.mode.wire == "editor") {

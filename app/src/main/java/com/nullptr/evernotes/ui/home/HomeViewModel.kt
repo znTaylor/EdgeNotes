@@ -12,6 +12,7 @@ import com.nullptr.evernotes.data.api.isInbox
 import com.nullptr.evernotes.data.db.MemoListRow
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.ui.theme.ThemeMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -374,5 +375,9 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             else _messages.emit("批量彻底删除完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条")
             onDone()
         }
+    }
+
+    fun toggleDarkMode(currentlyDark: Boolean) {
+        container.uiPreferences.setThemeMode(if (currentlyDark) ThemeMode.Light else ThemeMode.Dark)
     }
 }

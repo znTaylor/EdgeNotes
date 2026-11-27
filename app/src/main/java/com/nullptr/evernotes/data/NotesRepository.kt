@@ -5,9 +5,17 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.nullptr.evernotes.data.api.ApiClient
 import com.nullptr.evernotes.data.api.ApiException
+import com.nullptr.evernotes.data.api.CreateTemplateBody
 import com.nullptr.evernotes.data.api.EdgeJson
 import com.nullptr.evernotes.data.api.MemoDetail
+import com.nullptr.evernotes.data.api.MemoRevision
+import com.nullptr.evernotes.data.api.MemoTemplate
+import com.nullptr.evernotes.data.api.MemoTemplateGalleryEntry
 import com.nullptr.evernotes.data.api.Notebook
+import com.nullptr.evernotes.data.api.TagSummary
+import com.nullptr.evernotes.data.api.UpdateMemoBody
+import com.nullptr.evernotes.data.api.UpdateNotebookBody
+import com.nullptr.evernotes.data.api.isInbox
 import com.nullptr.evernotes.data.db.AppDatabase
 import com.nullptr.evernotes.data.db.MemoListRow
 import com.nullptr.evernotes.data.db.OutboxEntity
@@ -36,6 +44,15 @@ import java.util.UUID
 
 data class NotebookNode(val notebook: Notebook, val depth: Int, val hasChildren: Boolean)
 
+data class TemplateSeed(
+    val templateId: String? = null,
+    val name: String,
+    val description: String = "",
+    val title: String = "",
+    val contentMarkdown: String = "",
+    val tags: List<String> = emptyList(),
+)
+
 data class InsertedResource(
     val url: String,
     val filename: String,
@@ -61,11 +78,46 @@ class NotesRepository(
             rows.map { it.toNotebook().copy(memoCount = byId[it.id] ?: 0) }
         }
 
-    fun memos(scope: String, notebookIds: List<String>?, query: String, limit: Int = 500): Flow<List<MemoListRow>> {
+    fun memos(
+        scope: String,
+        notebookIds: List<String>?,
+        query: String,
+        tag: String? = null,
+        limit: Int = 500,
+    ): Flow<List<MemoListRow>> {
         val pattern = query.trim().takeIf { it.isNotEmpty() }?.let { "%${escapeLike(it)}%" } ?: ""
-        return if (notebookIds == null) db.memos().observeAll(scope, pattern, limit)
-        else db.memos().observeInNotebooks(scope, notebookIds, pattern, limit)
+        val cleanTag = tag?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanTag == null) {
+            return if (notebookIds == null) db.memos().observeAll(scope, pattern, limit)
+            else db.memos().observeInNotebooks(scope, notebookIds, pattern, limit)
+        }
+        val candidates = if (notebookIds == null) {
+            db.memos().observeAllTaggedCandidates(scope, pattern)
+        } else {
+            db.memos().observeInNotebooksTaggedCandidates(scope, notebookIds, pattern)
+        }
+        return candidates.map { rows ->
+            rows.asSequence()
+                .filter { MemoTags.hasExactTag(MemoTags.extractTagsFromMemoJson(it.dataJson), cleanTag) }
+                .take(limit)
+                .map { it.toListRow() }
+                .toList()
+        }
     }
+
+    fun deletedMemos(scope: String, query: String, limit: Int = 500): Flow<List<MemoListRow>> {
+        val pattern = query.trim().takeIf { it.isNotEmpty() }?.let { "%${escapeLike(it)}%" } ?: ""
+        return db.memos().observeDeleted(scope, pattern, limit)
+    }
+
+    fun deletedCount(scope: String): Flow<Int> = db.memos().observeDeletedCount(scope)
+
+    fun tags(scope: String): Flow<List<TagSummary>> =
+        db.memos().observeTagRows(scope).map { rows ->
+            MemoTags.aggregateTags(
+                rows.map { it.updatedAt to MemoTags.extractTagsFromMemoJson(it.dataJson) },
+            )
+        }
 
     fun memo(scope: String, id: String): Flow<MemoDetail?> = db.memos().observe(scope, id).map { it?.toDetail() }
 
@@ -73,22 +125,47 @@ class NotesRepository(
 
     fun pendingResourceCount(scope: String): Flow<Int> = pendingResources.observePendingCount(scope)
 
-    /** Creates an empty note locally; it reaches the server on the next sync. */
-    suspend fun createLocalMemo(scope: String, notebookId: String): MemoDetail {
+    /** Creates an empty or prefilled note locally; it reaches the server on the next sync. */
+    suspend fun createLocalMemo(
+        scope: String,
+        notebookId: String,
+        title: String = "",
+        contentMarkdown: String = "",
+        tags: List<String> = emptyList(),
+    ): MemoDetail {
         val now = EdgeTime.now()
         val id = "local:${UUID.randomUUID()}"
+        val trimmedTitle = title.trim().take(MAX_TITLE)
+        val normalizedTags = MemoTags.normalize(tags)
+        val text = plainText(contentMarkdown)
         val memo = MemoDetail(
-            id = id, notebookId = notebookId, title = "", createdAt = now, updatedAt = now,
+            id = id,
+            notebookId = notebookId,
+            title = trimmedTitle,
+            excerpt = text.take(160),
+            tags = normalizedTags,
+            createdAt = now,
+            updatedAt = now,
+            contentMarkdown = contentMarkdown,
+            contentText = text,
             contentHash = "local:$id",
         )
         local.upsertMemo(scope, memo)
         outbox.enqueueCreate(
             scope,
             MemoCreatePayload(
-                memoId = id, title = "", contentMarkdown = "", contentJson = null,
-                notebookId = notebookId, tags = emptyList(), createdAt = now,
+                memoId = id,
+                title = trimmedTitle,
+                contentMarkdown = contentMarkdown,
+                contentJson = null,
+                notebookId = notebookId,
+                tags = normalizedTags,
+                createdAt = now,
             ),
         )
+        if (trimmedTitle.isNotEmpty() || contentMarkdown.isNotBlank() || normalizedTags.isNotEmpty()) {
+            sync.requestSync()
+        }
         return memo
     }
 
@@ -272,6 +349,248 @@ class NotesRepository(
         val notebook = clientFor(session).createNotebook(name.trim(), parentId)
         local.upsertNotebook(session.scope, notebook)
         return notebook
+    }
+
+    suspend fun renameNotebook(session: Session, notebookId: String, newName: String): Notebook {
+        val clean = newName.trim()
+        require(clean.isNotEmpty()) { "笔记本名称不能为空" }
+        val notebook = clientFor(session).updateNotebook(notebookId, UpdateNotebookBody(name = clean))
+        local.upsertNotebook(session.scope, notebook)
+        sync.requestSync(0)
+        return notebook
+    }
+
+    suspend fun deleteNotebook(session: Session, notebookId: String) {
+        val scope = session.scope
+        val allNotebooks = local.getNotebooks(scope)
+        val subtree = subtreeIds(allNotebooks, notebookId).ifEmpty { listOf(notebookId) }
+        val targetSet = subtree.toSet()
+        if (allNotebooks.any { it.id in targetSet && it.isInbox() }) {
+            throw IllegalArgumentException("等待分类不能删除")
+        }
+        val client = clientFor(session)
+        try {
+            client.trashNotebook(notebookId)
+        } catch (e: ApiException) {
+            if (e.status == 404 && e.code == null) {
+                try {
+                    client.deleteNotebook(notebookId)
+                } catch (delErr: ApiException) {
+                    if (delErr.code == "notebook_not_empty" || delErr.status == 409) {
+                        throw ApiException(
+                            status = delErr.status,
+                            code = delErr.code,
+                            message = "该笔记本或其子笔记本下仍有笔记，请先移动或删除笔记后再试",
+                        )
+                    }
+                    throw delErr
+                }
+            } else {
+                throw e
+            }
+        }
+        val affected = local.markNotebookTreeTrashed(scope, subtree, EdgeTime.now())
+        for (memoId in affected) {
+            pendingResources.deleteForMemo(scope, memoId)
+        }
+        sync.requestSync(0)
+    }
+
+    suspend fun togglePin(session: Session, memoId: String): MemoDetail? {
+        val scope = session.scope
+        val current = local.resolveMemo(scope, memoId) ?: return null
+        if (current.isDeleted) return null
+        val targetId = if (current.id.startsWith("local:") || current.contentHash.startsWith("local:")) {
+            sync.materializeMemo(current.id)
+        } else {
+            current.id
+        }
+        val refreshed = local.resolveMemo(scope, targetId) ?: current
+        val updated = clientFor(session).updateMemo(targetId, UpdateMemoBody(isPinned = !refreshed.isPinned))
+        val nextLocal = if (outbox.hasPending(scope, updated.id)) {
+            refreshed.copy(isPinned = updated.isPinned, updatedAt = updated.updatedAt)
+        } else {
+            updated
+        }
+        local.upsertMemo(scope, nextLocal)
+        sync.requestSync(0)
+        return nextLocal
+    }
+
+    suspend fun moveMemo(session: Session, memoId: String, targetNotebookId: String): MemoDetail? {
+        val scope = session.scope
+        val current = local.resolveMemo(scope, memoId) ?: return null
+        if (current.isDeleted || current.notebookId == targetNotebookId || targetNotebookId.isBlank()) {
+            return current
+        }
+        if (!current.id.startsWith("local:") && !outbox.hasPending(scope, current.id)) {
+            try {
+                val updated = clientFor(session).updateMemo(current.id, UpdateMemoBody(notebookId = targetNotebookId))
+                local.upsertMemo(scope, updated)
+                sync.requestSync(0)
+                return updated
+            } catch (_: IOException) {
+                // Offline: fall through to local-first outbox queue.
+            }
+        }
+        val updated = current.copy(notebookId = targetNotebookId, updatedAt = EdgeTime.now())
+        saveMetadataOffline(scope, updated, current.revision, current.contentHash)
+        return updated
+    }
+
+    suspend fun updateMemoTags(session: Session, memoId: String, rawTags: List<String>): MemoDetail? {
+        val scope = session.scope
+        val current = local.resolveMemo(scope, memoId) ?: return null
+        if (current.isDeleted) return current
+        val normalized = MemoTags.normalize(rawTags)
+        if (normalized == current.tags) return current
+        if (!current.id.startsWith("local:") && !outbox.hasPending(scope, current.id)) {
+            try {
+                val updated = clientFor(session).updateMemo(current.id, UpdateMemoBody(tags = normalized))
+                local.upsertMemo(scope, updated)
+                sync.requestSync(0)
+                return updated
+            } catch (_: IOException) {
+                // Offline: fall through to local-first outbox queue.
+            }
+        }
+        val updated = current.copy(tags = normalized, updatedAt = EdgeTime.now())
+        saveMetadataOffline(scope, updated, current.revision, current.contentHash)
+        return updated
+    }
+
+    private suspend fun saveMetadataOffline(
+        scope: String,
+        updated: MemoDetail,
+        expectedRevision: Int,
+        expectedHash: String,
+    ) {
+        local.upsertMemo(scope, updated)
+        val jsonStr = EdgeJson.encodeToString(JsonElement.serializer(), updated.contentJson)
+        outbox.enqueueUpdate(
+            scope,
+            MemoUpdatePayload(
+                memoId = updated.id,
+                expectedRevision = expectedRevision,
+                expectedContentHash = expectedHash,
+                title = updated.title.orEmpty(),
+                contentMarkdown = updated.contentMarkdown,
+                contentJson = jsonStr,
+                notebookId = updated.notebookId,
+                tags = updated.tags,
+            ),
+        )
+        sync.requestSync()
+    }
+
+    suspend fun restoreMemo(session: Session, memoId: String): MemoDetail {
+        val restored = clientFor(session).restoreMemo(memoId)
+        local.upsertMemo(session.scope, restored)
+        sync.requestSync(0)
+        return restored
+    }
+
+    suspend fun permanentDeleteMemo(session: Session, memoId: String) {
+        val scope = session.scope
+        val memo = local.resolveMemo(scope, memoId)
+        val id = memo?.id ?: memoId
+        if (id.startsWith("local:") || memo?.contentHash?.startsWith("local:") == true) {
+            discardLocal(scope, id)
+            return
+        }
+        clientFor(session).deleteMemo(id, permanent = true)
+        outbox.cancelMemo(scope, id)
+        pendingResources.deleteForMemo(scope, id)
+        local.deleteMemo(scope, id)
+        sync.requestSync(0)
+    }
+
+    suspend fun emptyTrash(session: Session): Int {
+        val deleted = clientFor(session).emptyTrash()
+        local.deleteAllDeletedMemos(session.scope)
+        sync.requestSync(0)
+        return deleted
+    }
+
+    suspend fun renameTag(session: Session, oldTag: String, newName: String) {
+        val clean = newName.trim().trimStart('#').trim()
+        require(clean.isNotEmpty()) { "标签名称不能为空" }
+        clientFor(session).renameTag(oldTag, clean)
+        sync.syncNow(force = true)
+    }
+
+    suspend fun deleteTag(session: Session, tag: String) {
+        clientFor(session).deleteTag(tag)
+        sync.syncNow(force = true)
+    }
+
+    suspend fun listRevisions(session: Session, memoId: String): List<MemoRevision> {
+        val resolved = local.resolveMemo(session.scope, memoId)?.id ?: memoId
+        return clientFor(session).listMemoRevisions(resolved)
+    }
+
+    suspend fun restoreRevision(session: Session, memoId: String, revisionId: String): MemoDetail {
+        val scope = session.scope
+        val resolved = local.resolveMemo(scope, memoId)?.id ?: memoId
+        val restored = clientFor(session).restoreMemoRevision(resolved, revisionId)
+        outbox.cancelMemo(scope, restored.id)
+        pendingResources.deleteForMemo(scope, restored.id)
+        local.upsertMemo(scope, restored)
+        sync.requestSync(0)
+        return restored
+    }
+
+    suspend fun listTemplates(session: Session): List<MemoTemplate> =
+        clientFor(session).listTemplates()
+
+    suspend fun listTemplateGallery(session: Session, locale: String = "zh-CN"): List<MemoTemplateGalleryEntry> =
+        clientFor(session).listTemplateGallery(locale)
+
+    suspend fun createTemplateFromMemo(
+        session: Session,
+        memoId: String,
+        name: String,
+        description: String? = null,
+    ): MemoTemplate {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "模板名称不能为空" }
+        val resolvedId = local.resolveMemo(session.scope, memoId)?.id ?: memoId
+        require(!resolvedId.startsWith("local:")) { "请先等待笔记同步到服务器后再存为模板" }
+        return clientFor(session).createTemplate(
+            CreateTemplateBody(
+                name = cleanName,
+                description = description?.trim()?.takeIf { it.isNotEmpty() },
+                memoId = resolvedId,
+            ),
+        )
+    }
+
+    suspend fun deleteTemplate(session: Session, templateId: String) {
+        clientFor(session).deleteTemplate(templateId)
+    }
+
+    suspend fun createMemoFromTemplate(
+        session: Session,
+        notebookId: String,
+        seed: TemplateSeed,
+    ): MemoDetail {
+        if (!seed.templateId.isNullOrBlank()) {
+            try {
+                val created = clientFor(session).useTemplate(seed.templateId, notebookId, "zh-CN")
+                local.upsertMemo(session.scope, created)
+                sync.requestSync(0)
+                return created
+            } catch (_: IOException) {
+                // Offline: fall back to creating locally from the template payload.
+            }
+        }
+        return createLocalMemo(
+            scope = session.scope,
+            notebookId = notebookId,
+            title = seed.title,
+            contentMarkdown = seed.contentMarkdown,
+            tags = seed.tags,
+        )
     }
 
     fun outboxItems(scope: String) = outbox.observe(scope)

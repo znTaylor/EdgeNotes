@@ -62,107 +62,160 @@ object ImageCompressor {
         try {
             val rawSize = copyUriToFile(context, uri, rawFile, MAX_IMAGE_BYTES)
             if (rawSize <= 0L) throw IOException("所选图片为空")
-
-            val sniffedMime = sniffImageMime(rawFile)
-            val effectiveMime = sniffedMime
-                ?: resolverMime?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-                ?: ResourceDocumentCodec.inferMimeType(displayName ?: "image.jpg")
-            val rawName = ResourceDocumentCodec.ensureExtension(
-                ResourceDocumentCodec.sanitizeFilename(displayName ?: "image"),
-                effectiveMime,
-            )
-
-            // Keep animated GIF and vector SVG intact.
-            if (effectiveMime == "image/gif" || effectiveMime == "image/svg+xml") {
-                return@withContext PreparedUploadFile(
-                    file = rawFile,
-                    filename = rawName,
-                    mimeType = effectiveMime,
-                    byteSize = rawSize,
-                    isImage = true,
-                )
-            }
-
-            val mustTranscode = effectiveMime !in SUPPORTED_IMAGE_MIMES
-            if (!compressEnabled && !mustTranscode) {
-                return@withContext PreparedUploadFile(
-                    file = rawFile,
-                    filename = rawName,
-                    mimeType = effectiveMime,
-                    byteSize = rawSize,
-                    isImage = true,
-                )
-            }
-
-            val webpFile = File(stagingDir, "cmp-${UUID.randomUUID()}.webp")
-            try {
-                var wasResized = false
-                val source = ImageDecoder.createSource(rawFile)
-                val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    val srcW = info.size.width
-                    val srcH = info.size.height
-                    val (targetW, targetH) = computeTargetDimensions(srcW, srcH, MAX_EDGE_PX)
-                    if (targetW < srcW || targetH < srcH) {
-                        wasResized = true
-                        decoder.setTargetSize(targetW, targetH)
-                    }
-                }
-                try {
-                    val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        Bitmap.CompressFormat.WEBP_LOSSY
-                    } else {
-                        @Suppress("DEPRECATION")
-                        Bitmap.CompressFormat.WEBP
-                    }
-                    webpFile.outputStream().use { out ->
-                        if (!bitmap.compress(format, WEBP_QUALITY, out)) {
-                            throw IOException("图片压缩失败")
-                        }
-                    }
-                } finally {
-                    bitmap.recycle()
-                }
-
-                val compressedSize = webpFile.length()
-                // If original wasn't downscaled, was already a supported format, and WebP got bigger, keep original.
-                if (!wasResized && !mustTranscode && compressedSize >= rawSize) {
-                    webpFile.delete()
-                    return@withContext PreparedUploadFile(
-                        file = rawFile,
-                        filename = rawName,
-                        mimeType = effectiveMime,
-                        byteSize = rawSize,
-                        isImage = true,
-                    )
-                }
-                require(compressedSize in 1L..MAX_IMAGE_BYTES) { "图片大小超出 100 MiB 限制" }
-                rawFile.delete()
-                val baseName = rawName.substringBeforeLast('.', rawName).ifBlank { "image" }
-                return@withContext PreparedUploadFile(
-                    file = webpFile,
-                    filename = "$baseName.webp",
-                    mimeType = "image/webp",
-                    byteSize = compressedSize,
-                    isImage = true,
-                )
-            } catch (e: Throwable) {
-                webpFile.delete()
-                if (!mustTranscode) {
-                    return@withContext PreparedUploadFile(
-                        file = rawFile,
-                        filename = rawName,
-                        mimeType = effectiveMime,
-                        byteSize = rawSize,
-                        isImage = true,
-                    )
-                }
-                throw e
-            }
+            transcodeOrKeepImage(rawFile, rawSize, displayName, resolverMime, compressEnabled, stagingDir)
         } catch (t: Throwable) {
             rawFile.delete()
             throw t
         }
+    }
+
+    /**
+     * Stages a copy of an already-local [file] (e.g. from Share-In) into [stagingDir]
+     * and applies the same compression/transcoding policy as [prepareImageFromUri].
+     */
+    suspend fun prepareImageFromFile(
+        file: File,
+        displayName: String,
+        mimeTypeHint: String?,
+        compressEnabled: Boolean,
+        stagingDir: File,
+    ): PreparedUploadFile = withContext(Dispatchers.IO) {
+        stagingDir.mkdirs()
+        val rawFile = File(stagingDir, "raw-${UUID.randomUUID()}")
+        try {
+            val rawSize = copyFileBounded(file, rawFile, MAX_IMAGE_BYTES)
+            if (rawSize <= 0L) throw IOException("所选图片为空")
+            transcodeOrKeepImage(rawFile, rawSize, displayName, mimeTypeHint, compressEnabled, stagingDir)
+        } catch (t: Throwable) {
+            rawFile.delete()
+            throw t
+        }
+    }
+
+    private fun transcodeOrKeepImage(
+        rawFile: File,
+        rawSize: Long,
+        displayName: String?,
+        mimeTypeHint: String?,
+        compressEnabled: Boolean,
+        stagingDir: File,
+    ): PreparedUploadFile {
+        val sniffedMime = sniffImageMime(rawFile)
+        val effectiveMime = sniffedMime
+            ?: mimeTypeHint?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: ResourceDocumentCodec.inferMimeType(displayName ?: "image.jpg")
+        val rawName = ResourceDocumentCodec.ensureExtension(
+            ResourceDocumentCodec.sanitizeFilename(displayName ?: "image"),
+            effectiveMime,
+        )
+
+        // Keep animated GIF and vector SVG intact.
+        if (effectiveMime == "image/gif" || effectiveMime == "image/svg+xml") {
+            return PreparedUploadFile(
+                file = rawFile,
+                filename = rawName,
+                mimeType = effectiveMime,
+                byteSize = rawSize,
+                isImage = true,
+            )
+        }
+
+        val mustTranscode = effectiveMime !in SUPPORTED_IMAGE_MIMES
+        if (!compressEnabled && !mustTranscode) {
+            return PreparedUploadFile(
+                file = rawFile,
+                filename = rawName,
+                mimeType = effectiveMime,
+                byteSize = rawSize,
+                isImage = true,
+            )
+        }
+
+        val webpFile = File(stagingDir, "cmp-${UUID.randomUUID()}.webp")
+        try {
+            var wasResized = false
+            val source = ImageDecoder.createSource(rawFile)
+            val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val srcW = info.size.width
+                val srcH = info.size.height
+                val (targetW, targetH) = computeTargetDimensions(srcW, srcH, MAX_EDGE_PX)
+                if (targetW < srcW || targetH < srcH) {
+                    wasResized = true
+                    decoder.setTargetSize(targetW, targetH)
+                }
+            }
+            try {
+                val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSY
+                } else {
+                    @Suppress("DEPRECATION")
+                    Bitmap.CompressFormat.WEBP
+                }
+                webpFile.outputStream().use { out ->
+                    if (!bitmap.compress(format, WEBP_QUALITY, out)) {
+                        throw IOException("图片压缩失败")
+                    }
+                }
+            } finally {
+                bitmap.recycle()
+            }
+
+            val compressedSize = webpFile.length()
+            // If original wasn't downscaled, was already a supported format, and WebP got bigger, keep original.
+            if (!wasResized && !mustTranscode && compressedSize >= rawSize) {
+                webpFile.delete()
+                return PreparedUploadFile(
+                    file = rawFile,
+                    filename = rawName,
+                    mimeType = effectiveMime,
+                    byteSize = rawSize,
+                    isImage = true,
+                )
+            }
+            require(compressedSize in 1L..MAX_IMAGE_BYTES) { "图片大小超出 100 MiB 限制" }
+            rawFile.delete()
+            val baseName = rawName.substringBeforeLast('.', rawName).ifBlank { "image" }
+            return PreparedUploadFile(
+                file = webpFile,
+                filename = "$baseName.webp",
+                mimeType = "image/webp",
+                byteSize = compressedSize,
+                isImage = true,
+            )
+        } catch (e: Throwable) {
+            webpFile.delete()
+            if (!mustTranscode) {
+                return PreparedUploadFile(
+                    file = rawFile,
+                    filename = rawName,
+                    mimeType = effectiveMime,
+                    byteSize = rawSize,
+                    isImage = true,
+                )
+            }
+            throw e
+        }
+    }
+
+    private fun copyFileBounded(source: File, dest: File, maxBytes: Long): Long {
+        if (!source.isFile) throw IOException("分享的图片文件不存在")
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+        var total = 0L
+        source.inputStream().use { stream ->
+            dest.outputStream().use { out ->
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw IOException("文件大小超过允许上限（${ResourceDocumentCodec.formatByteSize(maxBytes)}）")
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+        }
+        return total
     }
 
     suspend fun prepareAttachmentFromUri(

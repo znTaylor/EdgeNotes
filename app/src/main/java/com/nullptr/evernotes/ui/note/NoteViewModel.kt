@@ -11,6 +11,9 @@ import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.data.NotesRepository
 import com.nullptr.evernotes.data.api.EdgeJson
 import com.nullptr.evernotes.data.api.MemoDetail
+import com.nullptr.evernotes.data.api.Notebook
+import com.nullptr.evernotes.data.api.TagSummary
+import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.PendingResourceStore
 import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.editor.EditorContentSource
@@ -25,11 +28,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,10 +50,13 @@ class NoteViewModel(
     initialId: String,
     startEditing: Boolean,
 ) : ViewModel() {
-    private val repo = container.notes
+    val repo: NotesRepository = container.notes
     private val scope = container.sessions.session.value?.scope
 
     private val memoId = MutableStateFlow(initialId)
+    val currentMemoId: String get() = memoId.value
+    val currentSession: Session? get() = container.sessions.session.value
+
     var memo by mutableStateOf<MemoDetail?>(null)
         private set
     var missing by mutableStateOf(false)
@@ -61,6 +69,18 @@ class NoteViewModel(
         private set
     var uploadProgress by mutableStateOf<UploadProgress?>(null)
         private set
+
+    val notebooks: StateFlow<List<Notebook>> = if (scope == null) {
+        MutableStateFlow(emptyList())
+    } else {
+        repo.notebooks(scope).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+
+    val allTags: StateFlow<List<TagSummary>> = if (scope == null) {
+        MutableStateFlow(emptyList())
+    } else {
+        repo.tags(scope).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
 
     private val _request = MutableStateFlow<EditorRequest?>(null)
     val request: StateFlow<EditorRequest?> = _request.asStateFlow()
@@ -112,6 +132,9 @@ class NoteViewModel(
         readOnlyReason = when {
             row.isDeleted -> "这条笔记在回收站中"
             else -> EditorContentSource.blocksRichTextEdit(row.contentMarkdown)?.let { "${it}请在网页端编辑" }
+        }
+        if (row.isDeleted && editing) {
+            editing = false
         }
         if (first) {
             title = row.title.orEmpty()
@@ -194,6 +217,92 @@ class NoteViewModel(
         }
     }
 
+    fun togglePin() {
+        val session = currentSession ?: return
+        viewModelScope.launch {
+            runCatching { repo.togglePin(session, memoId.value) }
+                .onSuccess { updated ->
+                    if (updated != null) {
+                        if (updated.id != memoId.value) memoId.value = updated.id
+                        memo = updated
+                        _messages.emit(if (updated.isPinned) "已置顶" else "已取消置顶")
+                    }
+                }
+                .onFailure { _messages.emit("操作失败：${describe(it)}") }
+        }
+    }
+
+    fun moveToNotebook(targetNotebookId: String, takeSnapshot: suspend () -> Pair<String, String>?) {
+        val session = currentSession ?: return
+        viewModelScope.launch {
+            saveJob?.cancel()
+            if (editing) save(takeSnapshot())
+            runCatching { repo.moveMemo(session, memoId.value, targetNotebookId) }
+                .onSuccess { updated ->
+                    if (updated != null) {
+                        memo = updated
+                        _messages.emit("已移动到目标笔记本")
+                    }
+                }
+                .onFailure { _messages.emit("移动失败：${describe(it)}") }
+        }
+    }
+
+    fun updateTags(tags: List<String>, takeSnapshot: suspend () -> Pair<String, String>?) {
+        val session = currentSession ?: return
+        viewModelScope.launch {
+            saveJob?.cancel()
+            if (editing) save(takeSnapshot())
+            runCatching { repo.updateMemoTags(session, memoId.value, tags) }
+                .onSuccess { updated ->
+                    if (updated != null) {
+                        memo = updated
+                        _messages.emit("标签已更新")
+                    }
+                }
+                .onFailure { _messages.emit("更新标签失败：${describe(it)}") }
+        }
+    }
+
+    fun restoreFromTrash() {
+        val session = currentSession ?: return
+        viewModelScope.launch {
+            runCatching { repo.restoreMemo(session, memoId.value) }
+                .onSuccess { restored ->
+                    onMemoLoaded(restored)
+                    _messages.emit("已从回收站恢复")
+                }
+                .onFailure { _messages.emit("恢复失败：${describe(it)}") }
+        }
+    }
+
+    fun permanentDelete(onDone: () -> Unit) {
+        val session = currentSession ?: return
+        viewModelScope.launch {
+            saveJob?.cancel()
+            runCatching { repo.permanentDeleteMemo(session, memoId.value) }
+                .onSuccess { onDone() }
+                .onFailure { _messages.emit("彻底删除失败：${describe(it)}") }
+        }
+    }
+
+    fun onRevisionRestored(restored: MemoDetail) {
+        editing = false
+        applyExternalDocMutation(restored)
+        _messages.tryEmit("已恢复到版本 ${restored.revision}")
+    }
+
+    fun saveAsTemplate(name: String, description: String?, takeSnapshot: suspend () -> Pair<String, String>?) {
+        val session = currentSession ?: return
+        viewModelScope.launch {
+            saveJob?.cancel()
+            if (editing) save(takeSnapshot())
+            runCatching { repo.createTemplateFromMemo(session, memoId.value, name, description) }
+                .onSuccess { _messages.emit("已保存为模板「${it.name}」") }
+                .onFailure { _messages.emit("保存模板失败：${describe(it)}") }
+        }
+    }
+
     fun insertImages(
         context: Context,
         uris: List<Uri>,
@@ -202,7 +311,7 @@ class NoteViewModel(
         takeSnapshot: suspend () -> Pair<String, String>?,
     ) {
         if (uris.isEmpty() || uploadProgress != null || !editing) return
-        val session = container.sessions.session.value ?: return
+        val session = currentSession ?: return
         val appContext = context.applicationContext
         viewModelScope.launch {
             val compress = container.uiPreferences.compressImages.value
@@ -275,7 +384,7 @@ class NoteViewModel(
         takeSnapshot: suspend () -> Pair<String, String>?,
     ) {
         if (uploadProgress != null || !editing) return
-        val session = container.sessions.session.value ?: return
+        val session = currentSession ?: return
         val appContext = context.applicationContext
         viewModelScope.launch {
             var stagedOffline = false
@@ -352,7 +461,7 @@ class NoteViewModel(
         newFilename: String,
         takeSnapshot: suspend () -> Pair<String, String>?,
     ) {
-        val session = container.sessions.session.value ?: error("登录已失效")
+        val session = currentSession ?: error("登录已失效")
         saveJob?.cancel()
         val snap = if (editing) takeSnapshot() else null
         val updated = repo.renameResource(session, memoId.value, target, newFilename, snap) ?: return
@@ -363,7 +472,7 @@ class NoteViewModel(
         target: ResourceTarget,
         takeSnapshot: suspend () -> Pair<String, String>?,
     ) {
-        val session = container.sessions.session.value ?: error("登录已失效")
+        val session = currentSession ?: error("登录已失效")
         saveJob?.cancel()
         val snap = if (editing) takeSnapshot() else null
         val updated = repo.deleteResource(session, memoId.value, target, snap) ?: return
@@ -372,7 +481,8 @@ class NoteViewModel(
 
     private fun applyExternalDocMutation(updated: MemoDetail) {
         memo = updated
-        savedTitle = updated.title.orEmpty()
+        title = updated.title.orEmpty()
+        savedTitle = title
         savedMarkdown = updated.contentMarkdown
         savedJson = jsonOf(updated)
         bodyDirty = false
@@ -414,7 +524,7 @@ class NoteViewModel(
         val row = repo.resolveMemo(s, memoId.value) ?: return
         val json = jsonOf(row)
         val hasMediaOrLink = json.contains("\"image\"") || json.contains("\"link\"")
-        val empty = row.title.isNullOrBlank() && row.contentMarkdown.isBlank() && !hasMediaOrLink
+        val empty = row.title.isNullOrBlank() && row.contentMarkdown.isBlank() && row.tags.isEmpty() && !hasMediaOrLink
         if (empty && row.id.startsWith("local:")) repo.discardLocal(s, row.id)
         else container.sync.requestSync(300)
     }
@@ -426,7 +536,7 @@ class NoteViewModel(
     }
 
     fun delete(onDone: () -> Unit) {
-        val session = container.sessions.session.value ?: return
+        val session = currentSession ?: return
         viewModelScope.launch {
             saveJob?.cancel()
             runCatching { repo.deleteMemo(session, memoId.value) }

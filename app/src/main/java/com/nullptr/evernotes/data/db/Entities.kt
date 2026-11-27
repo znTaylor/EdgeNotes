@@ -51,9 +51,43 @@ data class MemoListRow(
     val excerpt: String,
     @ColumnInfo(name = "tags_text") val tagsText: String,
     @ColumnInfo(name = "is_pinned") val isPinned: Boolean,
+    @ColumnInfo(name = "is_deleted") val isDeleted: Boolean = false,
     @ColumnInfo(name = "updated_at") val updatedAt: String,
+    @ColumnInfo(name = "deleted_at") val deletedAt: String? = null,
     @ColumnInfo(name = "has_pending") val hasPending: Boolean,
 )
+
+data class MemoTagRow(
+    @ColumnInfo(name = "updated_at") val updatedAt: String,
+    @ColumnInfo(name = "data_json") val dataJson: String,
+)
+
+data class MemoListWithJsonRow(
+    val id: String,
+    @ColumnInfo(name = "notebook_id") val notebookId: String,
+    val title: String,
+    val excerpt: String,
+    @ColumnInfo(name = "tags_text") val tagsText: String,
+    @ColumnInfo(name = "is_pinned") val isPinned: Boolean,
+    @ColumnInfo(name = "is_deleted") val isDeleted: Boolean,
+    @ColumnInfo(name = "updated_at") val updatedAt: String,
+    @ColumnInfo(name = "deleted_at") val deletedAt: String?,
+    @ColumnInfo(name = "has_pending") val hasPending: Boolean,
+    @ColumnInfo(name = "data_json") val dataJson: String,
+) {
+    fun toListRow() = MemoListRow(
+        id = id,
+        notebookId = notebookId,
+        title = title,
+        excerpt = excerpt,
+        tagsText = tagsText,
+        isPinned = isPinned,
+        isDeleted = isDeleted,
+        updatedAt = updatedAt,
+        deletedAt = deletedAt,
+        hasPending = hasPending,
+    )
+}
 
 data class NotebookCount(
     @ColumnInfo(name = "notebook_id") val notebookId: String,

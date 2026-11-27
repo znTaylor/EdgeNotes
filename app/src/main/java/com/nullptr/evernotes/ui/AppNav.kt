@@ -22,6 +22,7 @@ import com.nullptr.evernotes.ui.note.NoteScreen
 import com.nullptr.evernotes.ui.note.NoteViewModel
 import com.nullptr.evernotes.ui.settings.SettingsScreen
 import com.nullptr.evernotes.ui.settings.SettingsViewModel
+import com.nullptr.evernotes.ui.share.ShareImportDialog
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -72,5 +73,23 @@ fun AppNav(container: AppContainer, nav: NavHostController = rememberNavControll
         composable<SettingsRoute> {
             SettingsScreen(viewModel { SettingsViewModel(container) }, onBack = { nav.popBackStack() })
         }
+    }
+
+    val pendingShare by container.pendingShare.collectAsState()
+    val currentSession = session
+    val activeShare = pendingShare
+    if (currentSession != null && activeShare != null) {
+        ShareImportDialog(
+            payload = activeShare,
+            session = currentSession,
+            container = container,
+            onSaved = { memoId ->
+                container.clearShare(activeShare.id)
+                nav.navigate(NoteRoute(memoId, edit = false))
+            },
+            onDismiss = {
+                container.clearShare(activeShare.id)
+            },
+        )
     }
 }

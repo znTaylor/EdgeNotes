@@ -3,9 +3,14 @@ package com.nullptr.evernotes.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nullptr.evernotes.AppContainer
+import com.nullptr.evernotes.data.MemoTags
 import com.nullptr.evernotes.data.NotesRepository
+import com.nullptr.evernotes.data.TemplateSeed
 import com.nullptr.evernotes.data.api.Notebook
+import com.nullptr.evernotes.data.api.TagSummary
+import com.nullptr.evernotes.data.api.isInbox
 import com.nullptr.evernotes.data.db.MemoListRow
+import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -14,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.emptyFlow
@@ -24,51 +30,95 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+sealed interface HomeSection {
+    data object All : HomeSection
+    data class Notebook(val id: String) : HomeSection
+    data object Trash : HomeSection
+}
+
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
-    private val repo = container.notes
-    private val session = container.sessions.session
+    val repo: NotesRepository = container.notes
+    val sessionState: StateFlow<Session?> = container.sessions.session
 
-    val user = session.map { it?.user }.stateIn(viewModelScope, SharingStarted.Eagerly, session.value?.user)
-    val baseUrl = session.map { it?.baseUrl }.stateIn(viewModelScope, SharingStarted.Eagerly, session.value?.baseUrl)
+    val user = sessionState.map { it?.user }.stateIn(viewModelScope, SharingStarted.Eagerly, sessionState.value?.user)
+    val baseUrl = sessionState.map { it?.baseUrl }.stateIn(viewModelScope, SharingStarted.Eagerly, sessionState.value?.baseUrl)
     val syncState = container.sync.state
 
-    /** null = all notes. Starts at the notebook chosen last time. */
-    val selectedNotebookId = MutableStateFlow(session.value?.scope?.let(container.uiPreferences::lastNotebookId))
+    private val _section = MutableStateFlow<HomeSection>(
+        sessionState.value?.scope?.let(container.uiPreferences::lastNotebookId)?.let(HomeSection::Notebook)
+            ?: HomeSection.All,
+    )
+    val section: StateFlow<HomeSection> = _section.asStateFlow()
+
+    val selectedNotebookId: StateFlow<String?> = section
+        .map { (it as? HomeSection.Notebook)?.id }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, (_section.value as? HomeSection.Notebook)?.id)
+
+    val selectedTag = MutableStateFlow<String?>(null)
     val query = MutableStateFlow("")
     val expanded = MutableStateFlow<Set<String>>(emptySet())
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages
 
     private val _openNote = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val openNote: SharedFlow<String> = _openNote
 
-    val notebooks: StateFlow<List<Notebook>> = session
+    val notebooks: StateFlow<List<Notebook>> = sessionState
         .flatMapLatest { s -> if (s == null) flowOf(emptyList()) else repo.notebooks(s.scope) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val tree = combine(notebooks, expanded) { list, open -> NotesRepository.flattenTree(list, open) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val memos: StateFlow<List<MemoListRow>> = combine(session, selectedNotebookId, query.debounce(200), notebooks) { s, nb, q, all ->
-        Triple(s, nb?.let { NotesRepository.subtreeIds(all, it) }, q)
-    }.flatMapLatest { (s, ids, q) ->
-        if (s == null) emptyFlow() else repo.memos(s.scope, ids, q)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val tags: StateFlow<List<TagSummary>> = sessionState
+        .flatMapLatest { s -> if (s == null) flowOf(emptyList()) else repo.tags(s.scope) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun selectNotebook(id: String?) {
-        selectedNotebookId.value = id
-        session.value?.scope?.let { container.uiPreferences.setLastNotebookId(it, id) }
-    }
+    val trashCount: StateFlow<Int> = sessionState
+        .flatMapLatest { s -> if (s == null) flowOf(0) else repo.deletedCount(s.scope) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    private data class QueryParams(
+        val session: Session?,
+        val section: HomeSection,
+        val notebookIds: List<String>?,
+        val tag: String?,
+        val query: String,
+    )
+
+    val memos: StateFlow<List<MemoListRow>> = combine(
+        sessionState,
+        section,
+        selectedTag,
+        query.debounce(200),
+        notebooks,
+    ) { s, sec, tag, q, all ->
+        val ids = (sec as? HomeSection.Notebook)?.let { NotesRepository.subtreeIds(all, it.id) }
+        QueryParams(s, sec, ids, tag, q)
+    }.flatMapLatest { params ->
+        val s = params.session ?: return@flatMapLatest emptyFlow()
+        when (params.section) {
+            HomeSection.Trash -> repo.deletedMemos(s.scope, params.query)
+            HomeSection.All, is HomeSection.Notebook -> repo.memos(
+                scope = s.scope,
+                notebookIds = params.notebookIds,
+                query = params.query,
+                tag = params.tag,
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
         // Fall back to all notes if the remembered notebook was deleted (on any device).
         // An empty list means the first sync has not finished yet, so it is not checked.
         viewModelScope.launch {
             notebooks.collect { list ->
-                val selected = selectedNotebookId.value
-                if (selected != null && list.isNotEmpty() && list.none { it.id == selected }) selectNotebook(null)
+                val activeNb = (section.value as? HomeSection.Notebook)?.id
+                if (activeNb != null && list.isNotEmpty() && list.none { it.id == activeNb }) {
+                    selectAll()
+                }
             }
         }
         // Show the remembered notebook's parents expanded so it is visible in the sidebar.
@@ -82,6 +132,32 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun selectAll() {
+        _section.value = HomeSection.All
+        sessionState.value?.scope?.let { container.uiPreferences.setLastNotebookId(it, null) }
+    }
+
+    fun selectNotebook(id: String?) {
+        if (id == null) {
+            selectAll()
+            return
+        }
+        _section.value = HomeSection.Notebook(id)
+        sessionState.value?.scope?.let { container.uiPreferences.setLastNotebookId(it, id) }
+    }
+
+    fun selectTrash() {
+        selectedTag.value = null
+        _section.value = HomeSection.Trash
+    }
+
+    fun selectTag(tag: String?) {
+        selectedTag.value = tag
+        if (_section.value is HomeSection.Trash) {
+            _section.value = HomeSection.All
+        }
+    }
+
     fun toggleExpanded(id: String) {
         expanded.value = expanded.value.let { if (id in it) it - id else it + id }
     }
@@ -90,35 +166,158 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.sync.syncNow(force = true) }
     }
 
+    private fun resolveTargetNotebookId(): String? =
+        selectedNotebookId.value
+            ?: notebooks.value.firstOrNull { it.isInbox() }?.id
+            ?: notebooks.value.firstOrNull()?.id
+
     fun createNote() {
-        val s = session.value ?: return
-        val target = selectedNotebookId.value ?: notebooks.value.firstOrNull()?.id
+        val s = sessionState.value ?: return
+        val target = resolveTargetNotebookId()
+        if (target == null) {
+            _messages.tryEmit("还没有笔记本。请先同步，或在侧边栏新建一个笔记本。")
+            return
+        }
+        val initialTags = selectedTag.value?.let { listOf(it) }.orEmpty()
+        viewModelScope.launch {
+            val memo = repo.createLocalMemo(s.scope, target, tags = initialTags)
+            _openNote.emit(memo.id)
+        }
+    }
+
+    fun createNoteFromTemplate(seed: TemplateSeed) {
+        val s = sessionState.value ?: return
+        val target = resolveTargetNotebookId()
         if (target == null) {
             _messages.tryEmit("还没有笔记本。请先同步，或在侧边栏新建一个笔记本。")
             return
         }
         viewModelScope.launch {
-            val memo = repo.createLocalMemo(s.scope, target)
-            _openNote.emit(memo.id)
+            runCatching { repo.createMemoFromTemplate(s, target, seed) }
+                .onSuccess { _openNote.emit(it.id) }
+                .onFailure { _messages.emit("从模板新建失败：${describe(it)}") }
         }
     }
 
-    fun createNotebook(name: String) {
-        val s = session.value ?: return
+    fun createNotebook(name: String, parentId: String? = null) {
+        val s = sessionState.value ?: return
         if (name.isBlank()) return
         viewModelScope.launch {
-            runCatching { repo.createNotebook(s, name, parentId = null) }
-                .onSuccess { selectNotebook(it.id) }
+            runCatching { repo.createNotebook(s, name, parentId = parentId) }
+                .onSuccess {
+                    if (parentId != null) expanded.value = expanded.value + parentId
+                    selectNotebook(it.id)
+                }
                 .onFailure { _messages.emit("新建笔记本失败：${describe(it)}") }
         }
     }
 
+    fun renameNotebook(id: String, newName: String) {
+        val s = sessionState.value ?: return
+        if (newName.isBlank()) return
+        viewModelScope.launch {
+            runCatching { repo.renameNotebook(s, id, newName) }
+                .onSuccess { _messages.emit("已重命名笔记本") }
+                .onFailure { _messages.emit("重命名失败：${describe(it)}") }
+        }
+    }
+
+    fun deleteNotebook(id: String) {
+        val s = sessionState.value ?: return
+        viewModelScope.launch {
+            runCatching { repo.deleteNotebook(s, id) }
+                .onSuccess {
+                    _messages.emit("已删除笔记本（笔记已移入回收站）")
+                }
+                .onFailure { _messages.emit("删除笔记本失败：${describe(it)}") }
+        }
+    }
+
+    fun togglePin(memoId: String) {
+        val s = sessionState.value ?: return
+        viewModelScope.launch {
+            runCatching { repo.togglePin(s, memoId) }
+                .onSuccess { updated ->
+                    if (updated != null) {
+                        _messages.emit(if (updated.isPinned) "已置顶" else "已取消置顶")
+                    }
+                }
+                .onFailure { _messages.emit("操作失败：${describe(it)}") }
+        }
+    }
+
+    fun moveNote(memoId: String, targetNotebookId: String) {
+        val s = sessionState.value ?: return
+        viewModelScope.launch {
+            runCatching { repo.moveMemo(s, memoId, targetNotebookId) }
+                .onSuccess { _messages.emit("已移动到目标笔记本") }
+                .onFailure { _messages.emit("移动失败：${describe(it)}") }
+        }
+    }
+
     fun deleteNote(id: String) {
-        val s = session.value ?: return
+        val s = sessionState.value ?: return
         viewModelScope.launch {
             runCatching { repo.deleteMemo(s, id) }
                 .onSuccess { _messages.emit("已移到回收站") }
                 .onFailure { _messages.emit("删除失败：${describe(it)}") }
+        }
+    }
+
+    fun restoreNote(id: String) {
+        val s = sessionState.value ?: return
+        viewModelScope.launch {
+            runCatching { repo.restoreMemo(s, id) }
+                .onSuccess { _messages.emit("已从回收站恢复") }
+                .onFailure { _messages.emit("恢复失败：${describe(it)}") }
+        }
+    }
+
+    fun permanentDeleteNote(id: String) {
+        val s = sessionState.value ?: return
+        viewModelScope.launch {
+            runCatching { repo.permanentDeleteMemo(s, id) }
+                .onSuccess { _messages.emit("已彻底删除") }
+                .onFailure { _messages.emit("彻底删除失败：${describe(it)}") }
+        }
+    }
+
+    fun emptyTrash() {
+        val s = sessionState.value ?: return
+        viewModelScope.launch {
+            runCatching { repo.emptyTrash(s) }
+                .onSuccess { count -> _messages.emit("已清空回收站（共删除 $count 条）") }
+                .onFailure { _messages.emit("清空失败：${describe(it)}") }
+        }
+    }
+
+    fun renameTag(oldTag: String, newName: String) {
+        val s = sessionState.value ?: return
+        val clean = newName.trim().trimStart('#').trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { repo.renameTag(s, oldTag, clean) }
+                .onSuccess {
+                    if (selectedTag.value != null && MemoTags.hasExactTag(listOf(oldTag), selectedTag.value!!)) {
+                        selectedTag.value = clean
+                    }
+                    _messages.emit("已将标签 #$oldTag 重命名为 #$clean")
+                }
+                .onFailure { _messages.emit("重命名标签失败：${describe(it)}") }
+        }
+    }
+
+    fun deleteTag(tag: String) {
+        val s = sessionState.value ?: return
+        viewModelScope.launch {
+            runCatching { repo.deleteTag(s, tag) }
+                .onSuccess {
+                    if (selectedTag.value != null && MemoTags.hasExactTag(listOf(tag), selectedTag.value!!)) {
+                        selectedTag.value = null
+                    }
+                    _messages.emit("已从笔记中移除标签 #$tag")
+                }
+                .onFailure { _messages.emit("移除标签失败：${describe(it)}") }
         }
     }
 }

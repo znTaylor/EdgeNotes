@@ -9,24 +9,36 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -35,12 +47,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -60,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +91,7 @@ import com.nullptr.evernotes.BuildConfig
 import com.nullptr.evernotes.editor.NoteEditorView
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
+import com.nullptr.evernotes.ui.common.NotebookPickerSheet
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
@@ -96,13 +111,21 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val request by vm.request.collectAsState()
+    val notebooks by vm.notebooks.collectAsState()
+    val allTags by vm.allTags.collectAsState()
+
     var editorView by remember { mutableStateOf<NoteEditorView?>(null) }
     var ready by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmPermanentDelete by remember { mutableStateOf(false) }
 
     var showInsertSheet by remember { mutableStateOf(false) }
+    var showNotebookPicker by remember { mutableStateOf(false) }
+    var showTagPicker by remember { mutableStateOf(false) }
+    var showRevisions by remember { mutableStateOf(false) }
+    var showSaveTemplateDialog by remember { mutableStateOf(false) }
     var imagePreview by remember { mutableStateOf<ImagePreviewState?>(null) }
     var pdfPreview by remember { mutableStateOf<PdfPreviewState?>(null) }
     var activeResourceTarget by remember { mutableStateOf<ResourceTarget?>(null) }
@@ -236,6 +259,18 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val memo = vm.memo
+    val isTrashed = memo?.isDeleted == true
+    val isLocalUnsynced = memo?.id?.startsWith("local:") == true
+
+    fun openRevisions() {
+        if (isLocalUnsynced) {
+            vm.showMessage("本地草稿尚未同步到服务器，暂无历史版本")
+        } else {
+            showRevisions = true
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -257,15 +292,62 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Default.Check, contentDescription = "完成")
                         }
-                    } else if (vm.memo != null) {
-                        IconButton(onClick = vm::startEditing, enabled = vm.readOnlyReason == null) {
-                            Icon(Icons.Default.Edit, contentDescription = "编辑")
+                    } else if (memo != null) {
+                        if (!isTrashed) {
+                            IconButton(onClick = ::openRevisions) {
+                                Icon(Icons.Default.History, contentDescription = "历史版本")
+                            }
+                            IconButton(onClick = vm::startEditing, enabled = vm.readOnlyReason == null) {
+                                Icon(Icons.Default.Edit, contentDescription = "编辑")
+                            }
                         }
                     }
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "更多") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("删除") }, onClick = { menu = false; confirmDelete = true })
+                    if (memo != null) {
+                        Box {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "更多") }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                if (isTrashed) {
+                                    DropdownMenuItem(
+                                        text = { Text("恢复笔记") },
+                                        onClick = { menu = false; vm.restoreFromTrash() },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("历史版本") },
+                                        onClick = { menu = false; openRevisions() },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("彻底删除", color = MaterialTheme.colorScheme.error) },
+                                        onClick = { menu = false; confirmPermanentDelete = true },
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = { Text(if (memo.isPinned) "取消置顶" else "置顶") },
+                                        onClick = { menu = false; vm.togglePin() },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("移动到笔记本") },
+                                        onClick = { menu = false; showNotebookPicker = true },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("编辑标签") },
+                                        onClick = { menu = false; showTagPicker = true },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("历史版本") },
+                                        onClick = { menu = false; openRevisions() },
+                                    )
+                                    if (!isLocalUnsynced) {
+                                        DropdownMenuItem(
+                                            text = { Text("存为模板") },
+                                            onClick = { menu = false; showSaveTemplateDialog = true },
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("删除") },
+                                        onClick = { menu = false; confirmDelete = true },
+                                    )
+                                }
+                            }
                         }
                     }
                 },
@@ -274,6 +356,31 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            if (isTrashed) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            "这条笔记在回收站中",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = vm::restoreFromTrash) {
+                            Text("恢复")
+                        }
+                        TextButton(onClick = { confirmPermanentDelete = true }) {
+                            Text("彻底删除", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+
             vm.uploadProgress?.let { progress ->
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                     Text(
@@ -297,7 +404,7 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
                 }
                 return@Column
             }
-            val memo = vm.memo
+
             if (vm.editing) {
                 TextField(
                     value = vm.title,
@@ -314,19 +421,50 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (memo != null) {
+                    NoteMetadataChips(
+                        notebookName = notebooks.firstOrNull { it.id == memo.notebookId }?.name ?: "笔记本",
+                        tags = memo.tags,
+                        enabled = true,
+                        onOpenNotebookPicker = { showNotebookPicker = true },
+                        onOpenTagPicker = { showTagPicker = true },
+                    )
+                }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
             } else if (memo != null) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text(displayTitle(memo.title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, fontFamily = noteFamily)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (memo.isPinned) {
+                            Icon(
+                                Icons.Default.PushPin,
+                                contentDescription = "已置顶",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            displayTitle(memo.title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = noteFamily,
+                        )
+                    }
                     val meta = listOfNotNull(
                         formatRelative(memo.updatedAt).takeIf { it.isNotEmpty() }?.let { "更新于 $it" },
-                        memo.tags.takeIf { it.isNotEmpty() }?.joinToString(" ") { "#$it" },
                         vm.readOnlyReason,
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) {
                         Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
                     }
                 }
+                NoteMetadataChips(
+                    notebookName = notebooks.firstOrNull { it.id == memo.notebookId }?.name ?: "笔记本",
+                    tags = memo.tags,
+                    enabled = !isTrashed,
+                    onOpenNotebookPicker = { showNotebookPicker = true },
+                    onOpenTagPicker = { showTagPicker = true },
+                )
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 AndroidView(
@@ -389,11 +527,11 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
-                ListItem(
-                    leadingContent = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
-                    headlineContent = { Text("拍照") },
-                    supportingContent = { Text("调用系统相机拍摄照片并插入") },
-                    modifier = Modifier.clickable {
+                InsertOptionRow(
+                    icon = Icons.Default.CameraAlt,
+                    title = "拍照",
+                    subtitle = "调用系统相机拍摄照片并插入",
+                    onClick = {
                         showInsertSheet = false
                         val photoFile = container.resourceCache.createCameraPhotoFile()
                         pendingCameraPath = photoFile.absolutePath
@@ -407,11 +545,11 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
                         }
                     },
                 )
-                ListItem(
-                    leadingContent = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
-                    headlineContent = { Text("从相册选择") },
-                    supportingContent = { Text("支持一次选择多张图片") },
-                    modifier = Modifier.clickable {
+                InsertOptionRow(
+                    icon = Icons.Default.PhotoLibrary,
+                    title = "从相册选择",
+                    subtitle = "支持一次选择多张图片",
+                    onClick = {
                         showInsertSheet = false
                         try {
                             pickMediaLauncher.launch(
@@ -422,11 +560,11 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
                         }
                     },
                 )
-                ListItem(
-                    leadingContent = { Icon(Icons.Default.InsertDriveFile, contentDescription = null) },
-                    headlineContent = { Text("选择文件") },
-                    supportingContent = { Text("插入 PDF、文档、压缩包等附件（最大 1 GB）") },
-                    modifier = Modifier.clickable {
+                InsertOptionRow(
+                    icon = Icons.AutoMirrored.Filled.InsertDriveFile,
+                    title = "选择文件",
+                    subtitle = "插入 PDF、文档、压缩包等附件（最大 1 GB）",
+                    onClick = {
                         showInsertSheet = false
                         try {
                             pickFileLauncher.launch(arrayOf("*/*"))
@@ -437,6 +575,79 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
                 )
             }
         }
+    }
+
+    if (showNotebookPicker && memo != null) {
+        NotebookPickerSheet(
+            title = "移动到笔记本",
+            notebooks = notebooks,
+            selectedNotebookId = memo.notebookId,
+            onSelect = { nb ->
+                vm.moveToNotebook(nb.id) { editorView?.snapshot() }
+            },
+            onDismiss = { showNotebookPicker = false },
+        )
+    }
+
+    if (showTagPicker && memo != null) {
+        TagPickerSheet(
+            initialTags = memo.tags,
+            allTags = allTags,
+            onConfirm = { newTags ->
+                vm.updateTags(newTags) { editorView?.snapshot() }
+            },
+            onDismiss = { showTagPicker = false },
+        )
+    }
+
+    val currentSession = vm.currentSession
+    if (showRevisions && memo != null && currentSession != null) {
+        RevisionsDialog(
+            session = currentSession,
+            memoId = vm.currentMemoId,
+            memoTitle = memo.title,
+            isDeleted = memo.isDeleted,
+            repo = vm.repo,
+            onRestored = vm::onRevisionRestored,
+            onDismiss = { showRevisions = false },
+        )
+    }
+
+    if (showSaveTemplateDialog && memo != null) {
+        var tplName by remember(memo.id) { mutableStateOf(displayTitle(memo.title)) }
+        var tplDesc by remember(memo.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showSaveTemplateDialog = false },
+            title = { Text("存为模板") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = tplName,
+                        onValueChange = { tplName = it },
+                        label = { Text("模板名称") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = tplDesc,
+                        onValueChange = { tplDesc = it },
+                        label = { Text("描述（可选）") },
+                        singleLine = true,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = tplName.isNotBlank(),
+                    onClick = {
+                        showSaveTemplateDialog = false
+                        vm.saveAsTemplate(tplName, tplDesc) { editorView?.snapshot() }
+                    },
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveTemplateDialog = false }) { Text("取消") }
+            },
+        )
     }
 
     imagePreview?.let { preview ->
@@ -535,8 +746,8 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("删除笔记？") },
-            text = { Text("笔记会移到服务器回收站，可在网页端恢复。") },
+            title = { Text("移到回收站？") },
+            text = { Text("笔记会移到回收站，可在回收站中随时恢复。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
@@ -545,5 +756,82 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
         )
+    }
+
+    if (confirmPermanentDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmPermanentDelete = false },
+            title = { Text("彻底删除笔记？") },
+            text = { Text("彻底删除后无法恢复（需联网），确定删除吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmPermanentDelete = false
+                    vm.permanentDelete(onBack)
+                }) { Text("彻底删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmPermanentDelete = false }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun NoteMetadataChips(
+    notebookName: String,
+    tags: List<String>,
+    enabled: Boolean,
+    onOpenNotebookPicker: () -> Unit,
+    onOpenTagPicker: () -> Unit,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        AssistChip(
+            enabled = enabled,
+            onClick = onOpenNotebookPicker,
+            leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            label = { Text(notebookName) },
+        )
+        AssistChip(
+            enabled = enabled,
+            onClick = onOpenTagPicker,
+            leadingIcon = { Icon(Icons.Default.Tag, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            label = {
+                Text(
+                    if (tags.isEmpty()) "添加标签"
+                    else tags.joinToString(" ") { "#$it" },
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun InsertOptionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        Column {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

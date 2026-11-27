@@ -76,6 +76,8 @@ data class Notebook(
     val updatedAt: String = "",
 )
 
+fun Notebook.isInbox(): Boolean = slug == "inbox" || id == "nb_inbox" || id.endsWith("_inbox")
+
 @Serializable
 data class MemoDetail(
     val id: String,
@@ -240,3 +242,96 @@ data class StartResourceUploadBody(
 
 @Serializable
 data class RenameResourceBody(val filename: String)
+
+// Phase 3: Notebooks update, tags, trash, revisions, templates
+
+@Serializable
+data class UpdateNotebookBody(
+    val name: String? = null,
+    val parentId: String? = null,
+    val sortOrder: Long? = null,
+)
+
+@Serializable
+data class EmptyTrashResponse(
+    val ok: Boolean = true,
+    val deleted: Int = 0,
+)
+
+@Serializable
+data class TagSummary(
+    val name: String,
+    val memoCount: Int = 0,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class TagsResponse(val tags: List<TagSummary> = emptyList())
+
+@Serializable
+data class RenameTagBody(val name: String)
+
+@Serializable
+data class MemoRevision(
+    val id: String,
+    val memoId: String,
+    val revision: Int,
+    val title: String? = null,
+    val tags: List<String> = emptyList(),
+    val contentMarkdown: String = "",
+    val contentText: String = "",
+    val contentHash: String = "",
+    val createdBy: String = "",
+    val createdAt: String = "",
+)
+
+@Serializable
+data class RevisionsResponse(val revisions: List<MemoRevision> = emptyList())
+
+@Serializable
+data class MemoTemplate(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val title: String? = null,
+    val contentJson: JsonElement? = null,
+    val contentMarkdown: String = "",
+    val tags: List<String> = emptyList(),
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class TemplatesResponse(val templates: List<MemoTemplate> = emptyList())
+
+@Serializable
+data class TemplateResponse(val template: MemoTemplate)
+
+@Serializable
+data class MemoTemplateGalleryEntry(
+    val key: String,
+    val name: String,
+    val description: String = "",
+    val title: String = "",
+    val contentMarkdown: String = "",
+    val tags: List<String> = emptyList(),
+)
+
+@Serializable
+data class TemplateGalleryResponse(val templates: List<MemoTemplateGalleryEntry> = emptyList())
+
+@Serializable
+data class CreateTemplateBody(
+    val name: String,
+    val description: String? = null,
+    val memoId: String? = null,
+    val title: String? = null,
+    val contentMarkdown: String? = null,
+    val tags: List<String>? = null,
+)
+
+@Serializable
+data class TemplateUseBody(
+    val notebookId: String,
+    val locale: String? = "zh-CN",
+)

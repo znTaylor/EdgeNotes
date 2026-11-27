@@ -106,6 +106,46 @@ class LocalStore(private val db: AppDatabase) {
 
     suspend fun deleteMemo(scope: String, id: String) = memos.delete(scope, id)
 
+    suspend fun getNotebooks(scope: String): List<Notebook> =
+        notebooks.getAll(scope).map { it.toNotebook() }
+
+    suspend fun deleteAllDeletedMemos(scope: String) = memos.deleteAllDeleted(scope)
+
+    /**
+     * Marks synced notes in [notebookIds] as trashed locally, drops never-synced `local:` drafts,
+     * and removes the notebooks from the local mirror. Returns all affected memo ids so callers
+     * can also clean up pending resource rows outside the database transaction.
+     */
+    suspend fun markNotebookTreeTrashed(
+        scope: String,
+        notebookIds: List<String>,
+        now: String,
+    ): List<String> {
+        if (notebookIds.isEmpty()) return emptyList()
+        return db.withTransaction {
+            val affected = memos.getActiveInNotebooks(scope, notebookIds)
+            val trashedEntities = mutableListOf<MemoEntity>()
+            for (entity in affected) {
+                outbox.deleteForMemo(scope, entity.id)
+                val detail = entity.toDetail()
+                if (detail.id.startsWith("local:") || detail.contentHash.startsWith("local:")) {
+                    memos.delete(scope, entity.id)
+                } else {
+                    trashedEntities += detail.copy(
+                        isDeleted = true,
+                        deletedAt = now,
+                        updatedAt = now,
+                    ).toEntity(scope)
+                }
+            }
+            if (trashedEntities.isNotEmpty()) {
+                memos.upsertAll(trashedEntities)
+            }
+            notebooks.deleteByIds(scope, notebookIds)
+            affected.map { it.id }
+        }
+    }
+
     companion object {
         const val KEY_CURSOR = "cursor"
         const val KEY_IDENTITY = "identity"

@@ -120,6 +120,17 @@ class ApiClient(
     suspend fun createNotebook(name: String, parentId: String?): Notebook =
         send<CreateNotebookBody, NotebookResponse>("/api/v1/notebooks", "POST", CreateNotebookBody(name, parentId)).notebook
 
+    suspend fun updateNotebook(id: String, body: UpdateNotebookBody): Notebook =
+        send<UpdateNotebookBody, NotebookResponse>("/api/v1/notebooks/${seg(id)}", "PATCH", body).notebook
+
+    suspend fun trashNotebook(id: String) {
+        send<Empty, OkResponse>("/api/v1/notebooks/${seg(id)}/trash", "POST", Empty)
+    }
+
+    suspend fun deleteNotebook(id: String) {
+        execute<OkResponse>(buildRequest("/api/v1/notebooks/${seg(id)}", "DELETE", emptyList(), null), serializer(), true)
+    }
+
     // Memos
 
     suspend fun createMemo(body: CreateMemoBody): MemoDetail =
@@ -136,8 +147,66 @@ class ApiClient(
         execute<OkResponse>(buildRequest("/api/v1/memos/${seg(id)}", "DELETE", query, null), serializer(), true)
     }
 
+    suspend fun restoreMemo(id: String): MemoDetail =
+        send<Empty, MemoResponse>("/api/v1/memos/${seg(id)}/restore", "POST", Empty).memo
+
+    suspend fun emptyTrash(): Int =
+        execute<EmptyTrashResponse>(
+            buildRequest("/api/v1/memos/trash/empty", "DELETE", emptyList(), null),
+            serializer(),
+            true,
+        ).deleted
+
+    suspend fun listMemoRevisions(memoId: String, limit: Int = 50): List<MemoRevision> =
+        get<RevisionsResponse>(
+            "/api/v1/memos/${seg(memoId)}/revisions",
+            listOf("limit" to limit.toString()),
+        ).revisions
+
+    suspend fun restoreMemoRevision(memoId: String, revisionId: String): MemoDetail =
+        send<Empty, MemoResponse>(
+            "/api/v1/memos/${seg(memoId)}/revisions/${seg(revisionId)}/restore",
+            "POST",
+            Empty,
+        ).memo
+
     suspend fun createEditSession(memoId: String): MemoEditSession =
         send<Empty, EditSessionResponse>("/api/v1/memos/${seg(memoId)}/edit-sessions", "POST", Empty).editSession
+
+    // Tags
+
+    suspend fun listTags(): List<TagSummary> =
+        get<TagsResponse>("/api/v1/tags").tags
+
+    suspend fun renameTag(tag: String, newName: String) {
+        send<RenameTagBody, OkResponse>("/api/v1/tags/${seg(tag)}", "PATCH", RenameTagBody(newName))
+    }
+
+    suspend fun deleteTag(tag: String) {
+        execute<OkResponse>(buildRequest("/api/v1/tags/${seg(tag)}", "DELETE", emptyList(), null), serializer(), true)
+    }
+
+    // Templates
+
+    suspend fun listTemplates(): List<MemoTemplate> =
+        get<TemplatesResponse>("/api/v1/templates").templates
+
+    suspend fun listTemplateGallery(locale: String = "zh-CN"): List<MemoTemplateGalleryEntry> =
+        get<TemplateGalleryResponse>("/api/v1/templates/gallery", listOf("locale" to locale)).templates
+
+    suspend fun createTemplate(body: CreateTemplateBody): MemoTemplate =
+        send<CreateTemplateBody, TemplateResponse>("/api/v1/templates", "POST", body).template
+
+    suspend fun useTemplate(templateId: String, notebookId: String, locale: String = "zh-CN"): MemoDetail =
+        send<TemplateUseBody, MemoResponse>(
+            "/api/v1/templates/${seg(templateId)}/use",
+            "POST",
+            TemplateUseBody(notebookId, locale),
+        ).memo
+
+    suspend fun deleteTemplate(templateId: String) {
+        execute<OkResponse>(buildRequest("/api/v1/templates/${seg(templateId)}", "DELETE", emptyList(), null), serializer(), true)
+    }
 
     // Resources
 

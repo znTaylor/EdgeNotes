@@ -8,7 +8,7 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 private const val LIST_COLUMNS = """
-    m.id, m.notebook_id, m.title, m.excerpt, m.tags_text, m.is_pinned, m.updated_at,
+    m.id, m.notebook_id, m.title, m.excerpt, m.tags_text, m.is_pinned, m.is_deleted, m.updated_at, m.deleted_at,
     EXISTS(SELECT 1 FROM outbox o WHERE o.scope = m.scope AND o.memo_id = m.id) AS has_pending
 """
 
@@ -30,6 +30,33 @@ interface MemoDao {
     )
     fun observeInNotebooks(scope: String, notebookIds: List<String>, pattern: String, limit: Int): Flow<List<MemoListRow>>
 
+    @Query(
+        "SELECT $LIST_COLUMNS, m.data_json FROM memos m WHERE m.scope = :scope AND m.is_deleted = 0 " +
+            "AND m.tags_text <> '' AND $SEARCH_FILTER $LIST_ORDER",
+    )
+    fun observeAllTaggedCandidates(scope: String, pattern: String): Flow<List<MemoListWithJsonRow>>
+
+    @Query(
+        "SELECT $LIST_COLUMNS, m.data_json FROM memos m WHERE m.scope = :scope AND m.is_deleted = 0 " +
+            "AND m.tags_text <> '' AND m.notebook_id IN (:notebookIds) AND $SEARCH_FILTER $LIST_ORDER",
+    )
+    fun observeInNotebooksTaggedCandidates(scope: String, notebookIds: List<String>, pattern: String): Flow<List<MemoListWithJsonRow>>
+
+    @Query(
+        "SELECT $LIST_COLUMNS FROM memos m WHERE m.scope = :scope AND m.is_deleted = 1 AND $SEARCH_FILTER " +
+            "ORDER BY m.deleted_at DESC, m.updated_at DESC, m.id DESC LIMIT :limit",
+    )
+    fun observeDeleted(scope: String, pattern: String, limit: Int): Flow<List<MemoListRow>>
+
+    @Query("SELECT COUNT(*) FROM memos WHERE scope = :scope AND is_deleted = 1")
+    fun observeDeletedCount(scope: String): Flow<Int>
+
+    @Query("SELECT updated_at, data_json FROM memos WHERE scope = :scope AND is_deleted = 0 AND tags_text <> ''")
+    fun observeTagRows(scope: String): Flow<List<MemoTagRow>>
+
+    @Query("SELECT * FROM memos WHERE scope = :scope AND is_deleted = 0 AND notebook_id IN (:notebookIds)")
+    suspend fun getActiveInNotebooks(scope: String, notebookIds: List<String>): List<MemoEntity>
+
     @Query("SELECT notebook_id, COUNT(*) AS count FROM memos WHERE scope = :scope AND is_deleted = 0 GROUP BY notebook_id")
     fun observeCounts(scope: String): Flow<List<NotebookCount>>
 
@@ -47,6 +74,9 @@ interface MemoDao {
 
     @Query("DELETE FROM memos WHERE scope = :scope AND id = :id")
     suspend fun delete(scope: String, id: String)
+
+    @Query("DELETE FROM memos WHERE scope = :scope AND is_deleted = 1")
+    suspend fun deleteAllDeleted(scope: String)
 
     /** Clears the server copy before a full re-bootstrap but keeps rows with unsynced local edits. */
     @Query(
@@ -69,6 +99,9 @@ interface NotebookDao {
 
     @Query("DELETE FROM notebooks WHERE scope = :scope AND id = :id")
     suspend fun delete(scope: String, id: String)
+
+    @Query("DELETE FROM notebooks WHERE scope = :scope AND id IN (:ids)")
+    suspend fun deleteByIds(scope: String, ids: List<String>)
 
     @Query("DELETE FROM notebooks WHERE scope = :scope")
     suspend fun deleteAll(scope: String)

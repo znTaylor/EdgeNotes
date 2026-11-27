@@ -8,6 +8,8 @@ import com.nullptr.evernotes.data.api.SessionFailureListener
 import com.nullptr.evernotes.data.db.AppDatabase
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.session.SessionStore
+import com.nullptr.evernotes.data.share.PendingSharePayload
+import com.nullptr.evernotes.data.share.ShareIntentParser
 import com.nullptr.evernotes.data.sync.LocalStore
 import com.nullptr.evernotes.data.sync.OutboxStore
 import com.nullptr.evernotes.data.sync.PendingResourceStore
@@ -56,6 +58,27 @@ class AppContainer(context: Context) {
     val sessionEndedReason: StateFlow<String?> = _sessionEndedReason.asStateFlow()
     fun consumeSessionEndedReason() { _sessionEndedReason.value = null }
 
+    /** Shared content arriving from another Android app via ACTION_SEND / ACTION_SEND_MULTIPLE. */
+    private val _pendingShare = MutableStateFlow<PendingSharePayload?>(null)
+    val pendingShare: StateFlow<PendingSharePayload?> = _pendingShare.asStateFlow()
+
+    fun submitShare(payload: PendingSharePayload) {
+        val previous = _pendingShare.value
+        _pendingShare.value = payload
+        if (previous != null && previous.id != payload.id) {
+            appScope.launch(Dispatchers.IO) { ShareIntentParser.cleanupPayload(previous) }
+        }
+    }
+
+    fun clearShare(id: String, deleteFiles: Boolean = true) {
+        val current = _pendingShare.value ?: return
+        if (current.id != id) return
+        _pendingShare.value = null
+        if (deleteFiles) {
+            appScope.launch(Dispatchers.IO) { ShareIntentParser.cleanupPayload(current) }
+        }
+    }
+
     private val failureListener = object : SessionFailureListener {
         override fun onUnauthorized() = endSession("登录已失效，请重新登录。未同步的修改仍保存在本机。")
         override fun onMfaRebindRequired() = endSession("需要在网页端重新绑定两步验证后再登录。")
@@ -87,6 +110,7 @@ class AppContainer(context: Context) {
     suspend fun onStartup() {
         outbox.resetStaleSyncing()
         pendingResources.resetStaleUploading()
+        ShareIntentParser.cleanupAllStale(appContext)
     }
 
     init {

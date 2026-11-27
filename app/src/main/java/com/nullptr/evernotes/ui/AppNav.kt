@@ -68,6 +68,7 @@ fun AppNav(container: AppContainer, nav: NavHostController = rememberNavControll
                 vm = viewModel { NoteViewModel(container, route.id, route.edit) },
                 container = container,
                 onBack = { nav.popBackStack() },
+                onOpenNote = { targetId -> nav.navigate(NoteRoute(targetId, edit = false)) },
             )
         }
         composable<SettingsRoute> {

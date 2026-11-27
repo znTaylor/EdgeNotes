@@ -8,7 +8,10 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nullptr.evernotes.AppContainer
+import com.nullptr.evernotes.data.MemoTags
 import com.nullptr.evernotes.data.NotesRepository
+import com.nullptr.evernotes.data.api.AiTagSuggestion
+import com.nullptr.evernotes.data.api.AiTagSuggestionsBody
 import com.nullptr.evernotes.data.api.EdgeJson
 import com.nullptr.evernotes.data.api.MemoDetail
 import com.nullptr.evernotes.data.api.Notebook
@@ -21,6 +24,7 @@ import com.nullptr.evernotes.editor.EditorContentSource.Mode
 import com.nullptr.evernotes.editor.ImageCompressor
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
+import com.nullptr.evernotes.ui.common.displayTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -43,6 +47,21 @@ import kotlinx.coroutines.sync.withLock
 data class EditorRequest(val mode: Mode, val decision: EditorContentSource.Decision, val seq: Int)
 
 data class UploadProgress(val label: String, val fraction: Float? = null)
+
+enum class NoticeAction { UndoAi, OpenCreatedNote }
+
+data class NoteNotice(
+    val message: String,
+    val actionLabel: String? = null,
+    val action: NoticeAction? = null,
+    val targetMemoId: String? = null,
+)
+
+private data class AiUndoSnapshot(
+    val markdown: String,
+    val json: String?,
+    val isSelectionUndo: Boolean,
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NoteViewModel(
@@ -87,6 +106,11 @@ class NoteViewModel(
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages
+
+    private val _notices = MutableSharedFlow<NoteNotice>(extraBufferCapacity = 4)
+    val notices: SharedFlow<NoteNotice> = _notices
+
+    private var lastAiUndo: AiUndoSnapshot? = null
 
     // Last values written to storage, to skip no-op saves.
     private var savedTitle = ""
@@ -495,6 +519,164 @@ class NoteViewModel(
 
     fun showMessage(message: String) {
         _messages.tryEmit(message)
+    }
+
+    suspend fun currentMarkdownForAi(takeSnapshot: suspend () -> Pair<String, String>?): String {
+        if (editing) {
+            takeSnapshot()?.first?.let { return it }
+        }
+        return pendingMarkdown ?: memo?.contentMarkdown ?: savedMarkdown
+    }
+
+    fun applyAiDraft(
+        draftMarkdown: String,
+        mode: AiApplyMode,
+        selectionMode: Boolean,
+        editorApplySelection: suspend (String, Boolean) -> Boolean,
+        takeSnapshot: suspend () -> Pair<String, String>?,
+    ) {
+        val s = scope ?: return
+        val row = memo ?: return
+        if (readOnlyReason != null) {
+            _messages.tryEmit(readOnlyReason!!)
+            return
+        }
+        val cleanDraft = draftMarkdown.trim()
+        if (cleanDraft.isEmpty()) return
+
+        viewModelScope.launch {
+            saveJob?.cancel()
+            val preSnap = if (editing) takeSnapshot() else null
+            val prevMd = preSnap?.first ?: if (bodyDirty) pendingMarkdown ?: savedMarkdown else row.contentMarkdown
+            val prevJson = preSnap?.second ?: if (bodyDirty) pendingJson else jsonOf(row)
+
+            if (selectionMode && editing) {
+                val applied = editorApplySelection(cleanDraft, mode == AiApplyMode.Append)
+                if (applied) {
+                    val postSnap = takeSnapshot()
+                    val nextMd = postSnap?.first ?: prevMd
+                    val nextJson = postSnap?.second ?: prevJson
+                    pendingMarkdown = nextMd
+                    pendingJson = nextJson
+                    bodyDirty = true
+                    lastAiUndo = AiUndoSnapshot(prevMd, prevJson, isSelectionUndo = true)
+                    save(postSnap)
+                    _notices.emit(NoteNotice("已应用到选中内容", actionLabel = "撤销", action = NoticeAction.UndoAi))
+                    return@launch
+                }
+                if (mode == AiApplyMode.Replace) {
+                    _messages.emit("选区已失效，无法替换选中内容，可改用「追加」或重新选中。")
+                    return@launch
+                }
+            }
+
+            val nextMarkdown = when (mode) {
+                AiApplyMode.Append -> {
+                    val base = prevMd.trimEnd()
+                    if (base.isEmpty()) cleanDraft else "$base\n\n$cleanDraft"
+                }
+                AiApplyMode.Replace -> cleanDraft
+            }
+            lastAiUndo = AiUndoSnapshot(prevMd, prevJson, isSelectionUndo = false)
+            repo.saveLocal(s, memoId.value, title, nextMarkdown, contentJson = null)
+            val updated = repo.resolveMemo(s, memoId.value)
+            if (updated != null) {
+                applyExternalDocMutation(updated)
+            } else {
+                savedMarkdown = nextMarkdown
+                savedJson = null
+                bodyDirty = false
+                pendingMarkdown = null
+                pendingJson = null
+                val editorMode = if (editing) Mode.Editor else Mode.Viewer
+                _request.value = EditorRequest(
+                    editorMode,
+                    EditorContentSource.resolve(editorMode, "", nextMarkdown),
+                    ++seq,
+                )
+            }
+            val msg = if (mode == AiApplyMode.Replace) "已替换笔记正文" else "已追加到笔记末尾"
+            _notices.emit(NoteNotice(msg, actionLabel = "撤销", action = NoticeAction.UndoAi))
+        }
+    }
+
+    fun undoLastAiApply(
+        editorUndo: suspend () -> Boolean,
+        takeSnapshot: suspend () -> Pair<String, String>?,
+    ) {
+        val undo = lastAiUndo ?: return
+        val s = scope ?: return
+        viewModelScope.launch {
+            saveJob?.cancel()
+            lastAiUndo = null
+            if (undo.isSelectionUndo && editing && editorUndo()) {
+                val postSnap = takeSnapshot()
+                if (postSnap != null) {
+                    pendingMarkdown = postSnap.first
+                    pendingJson = postSnap.second
+                    bodyDirty = true
+                    save(postSnap)
+                } else {
+                    repo.saveLocal(s, memoId.value, title, undo.markdown, undo.json)
+                    repo.resolveMemo(s, memoId.value)?.let(::applyExternalDocMutation)
+                }
+                _messages.emit("已撤销 AI 修改")
+                return@launch
+            }
+            repo.saveLocal(s, memoId.value, title, undo.markdown, undo.json)
+            repo.resolveMemo(s, memoId.value)?.let(::applyExternalDocMutation)
+            _messages.emit("已撤销 AI 修改")
+        }
+    }
+
+    fun saveAiDraftAsNewNote(draftMarkdown: String, actionLabel: String) {
+        val s = scope ?: return
+        val targetNotebookId = memo?.notebookId ?: notebooks.value.firstOrNull()?.id ?: return
+        val cleanLabel = actionLabel.substringBefore('：').take(20)
+        val newTitle = "${displayTitle(memo?.title)} · $cleanLabel".take(160)
+        viewModelScope.launch {
+            runCatching {
+                repo.createLocalMemo(
+                    scope = s,
+                    notebookId = targetNotebookId,
+                    title = newTitle,
+                    contentMarkdown = draftMarkdown.trim(),
+                    tags = memo?.tags.orEmpty(),
+                )
+            }.onSuccess { created ->
+                _notices.emit(
+                    NoteNotice(
+                        message = "已存为新笔记",
+                        actionLabel = "打开",
+                        action = NoticeAction.OpenCreatedNote,
+                        targetMemoId = created.id,
+                    ),
+                )
+            }.onFailure {
+                _messages.emit("创建新笔记失败：${describe(it)}")
+            }
+        }
+    }
+
+    fun addSuggestedTag(tag: String, takeSnapshot: suspend () -> Pair<String, String>?) {
+        val current = memo ?: return
+        val merged = MemoTags.normalize(current.tags + tag)
+        if (merged.size == current.tags.size) return
+        updateTags(merged, takeSnapshot)
+    }
+
+    suspend fun suggestAiTags(takeSnapshot: suspend () -> Pair<String, String>?): List<AiTagSuggestion> {
+        val session = currentSession ?: error("请先登录")
+        val body = currentMarkdownForAi(takeSnapshot)
+        return container.ai.suggestTags(
+            session = session,
+            input = AiTagSuggestionsBody(
+                title = if (editing) title else memo?.title.orEmpty(),
+                contentMarkdown = body,
+                currentTags = memo?.tags.orEmpty(),
+                locale = "zh-CN",
+            ),
+        )
     }
 
     /** Leaves edit mode after saving the editor's final state. */

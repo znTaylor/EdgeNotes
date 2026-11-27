@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
@@ -53,6 +54,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,6 +90,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.BuildConfig
+import com.nullptr.evernotes.editor.AiEditorSelection
 import com.nullptr.evernotes.editor.NoteEditorView
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
@@ -105,7 +108,12 @@ private data class PdfPreviewState(val file: File, val filename: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
+fun NoteScreen(
+    vm: NoteViewModel,
+    container: AppContainer,
+    onBack: () -> Unit,
+    onOpenNote: (String) -> Unit = {},
+) {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
     val scope = rememberCoroutineScope()
@@ -126,6 +134,10 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
     var showTagPicker by remember { mutableStateOf(false) }
     var showRevisions by remember { mutableStateOf(false) }
     var showSaveTemplateDialog by remember { mutableStateOf(false) }
+    var showAiSheet by remember { mutableStateOf(false) }
+    var aiSheetSourceMarkdown by remember { mutableStateOf("") }
+    var aiSheetSelection by remember { mutableStateOf<AiEditorSelection?>(null) }
+    var openingAi by remember { mutableStateOf(false) }
     var imagePreview by remember { mutableStateOf<ImagePreviewState?>(null) }
     var pdfPreview by remember { mutableStateOf<PdfPreviewState?>(null) }
     var activeResourceTarget by remember { mutableStateOf<ResourceTarget?>(null) }
@@ -202,6 +214,25 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
     }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(Unit) {
+        vm.notices.collect { notice ->
+            val result = snackbar.showSnackbar(
+                message = notice.message,
+                actionLabel = notice.actionLabel,
+                withDismissAction = true,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                when (notice.action) {
+                    NoticeAction.UndoAi -> vm.undoLastAiApply(
+                        editorUndo = { editorView?.undo() == true },
+                        takeSnapshot = { editorView?.snapshot() },
+                    )
+                    NoticeAction.OpenCreatedNote -> notice.targetMemoId?.let(onOpenNote)
+                    null -> Unit
+                }
+            }
+        }
+    }
 
     val noteFont by container.noteFonts.selected.collectAsState()
     val noteFamily = LocalNoteFontFamily.current
@@ -271,6 +302,22 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
         }
     }
 
+    fun openAiAssistant() {
+        if (openingAi || memo == null || isTrashed) return
+        openingAi = true
+        scope.launch {
+            try {
+                val sel = if (vm.editing) editorView?.captureSelection() else null
+                val md = vm.currentMarkdownForAi { editorView?.snapshot() }
+                aiSheetSelection = sel
+                aiSheetSourceMarkdown = md
+                showAiSheet = true
+            } finally {
+                openingAi = false
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -280,6 +327,14 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
                 title = {},
                 actions = {
                     if (vm.editing) {
+                        if (memo != null && !isTrashed) {
+                            IconButton(
+                                onClick = ::openAiAssistant,
+                                enabled = !openingAi && vm.uploadProgress == null,
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
+                            }
+                        }
                         IconButton(
                             onClick = { showInsertSheet = true },
                             enabled = vm.uploadProgress == null,
@@ -294,6 +349,12 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
                         }
                     } else if (memo != null) {
                         if (!isTrashed) {
+                            IconButton(
+                                onClick = ::openAiAssistant,
+                                enabled = !openingAi,
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
+                            }
                             IconButton(onClick = ::openRevisions) {
                                 Icon(Icons.Default.History, contentDescription = "历史版本")
                             }
@@ -590,6 +651,7 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
     }
 
     if (showTagPicker && memo != null) {
+        val session = vm.currentSession
         TagPickerSheet(
             initialTags = memo.tags,
             allTags = allTags,
@@ -597,6 +659,41 @@ fun NoteScreen(vm: NoteViewModel, container: AppContainer, onBack: () -> Unit) {
                 vm.updateTags(newTags) { editorView?.snapshot() }
             },
             onDismiss = { showTagPicker = false },
+            onSuggestTags = if (session != null && !isTrashed) {
+                { vm.suggestAiTags { editorView?.snapshot() } }
+            } else null,
+        )
+    }
+
+    val sessionForAi = vm.currentSession
+    if (showAiSheet && memo != null && sessionForAi != null) {
+        AiAssistantSheet(
+            container = container,
+            session = sessionForAi,
+            memoId = memo.id,
+            noteTitle = if (vm.editing) vm.title else memo.title.orEmpty(),
+            noteMarkdown = aiSheetSourceMarkdown,
+            currentTags = memo.tags,
+            selection = aiSheetSelection,
+            canMutateMemo = vm.readOnlyReason == null && !isTrashed,
+            onApply = { draft, mode, selectionMode ->
+                showAiSheet = false
+                vm.applyAiDraft(
+                    draftMarkdown = draft,
+                    mode = mode,
+                    selectionMode = selectionMode,
+                    editorApplySelection = { text, append -> editorView?.applySelectionDraft(text, append) == true },
+                    takeSnapshot = { editorView?.snapshot() },
+                )
+            },
+            onSaveAsNewNote = { draft, actionLabel ->
+                showAiSheet = false
+                vm.saveAiDraftAsNewNote(draft, actionLabel)
+            },
+            onAddTag = { tag ->
+                vm.addSuggestedTag(tag) { editorView?.snapshot() }
+            },
+            onDismiss = { showAiSheet = false },
         )
     }
 

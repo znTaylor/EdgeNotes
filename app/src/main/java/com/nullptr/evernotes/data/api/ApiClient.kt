@@ -10,9 +10,11 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import kotlinx.serialization.serializer
 import okhttp3.Call
 import okhttp3.Callback
@@ -206,6 +208,72 @@ class ApiClient(
 
     suspend fun deleteTemplate(templateId: String) {
         execute<OkResponse>(buildRequest("/api/v1/templates/${seg(templateId)}", "DELETE", emptyList(), null), serializer(), true)
+    }
+
+    // AI Assistant
+
+    suspend fun getAiSettings(): AiSettingsResponse = get("/api/v1/ai/settings")
+
+    suspend fun updateDefaultAiModel(modelConfigId: String?): AiSettingsResponse {
+        val json = ExplicitNullJson.encodeToString(AiDefaultModelUpdateBody.serializer(), AiDefaultModelUpdateBody(modelConfigId))
+        return execute(
+            buildRequest("/api/v1/ai/default-model", "PUT", emptyList(), json.toRequestBody(JSON_TYPE)),
+            AiSettingsResponse.serializer(),
+            notifyUnauthorized = true,
+        )
+    }
+
+    suspend fun listAiPrompts(locale: String = "zh-CN"): List<AiPromptTemplate> =
+        get<AiPromptsResponse>("/api/v1/ai/prompts", listOf("locale" to locale)).prompts
+
+    suspend fun prepareAiGeneration(body: AiGenerateBody): AiPreparedGeneration =
+        send("/api/v1/ai/generate/prepare", "POST", body.sanitized())
+
+    suspend fun prepareAiTagSuggestions(body: AiTagSuggestionsBody): AiPreparedTagSuggestions =
+        send("/api/v1/ai/tag-suggestions/prepare", "POST", body.sanitized())
+
+    /**
+     * Reports limits learned from provider errors. Uses explicit nulls because the server
+     * schema marks all capability token fields as required-nullable and strict.
+     */
+    suspend fun reportAiModelCapabilities(
+        target: AiModelCapabilityTarget,
+        report: AiCapabilityReportBody,
+    ): Boolean = runCatching {
+        val json = ExplicitNullJson.encodeToString(AiCapabilityReportBody.serializer(), report)
+        val path = "/api/v1/ai/providers/${seg(target.providerConfigId)}/models/${seg(target.modelConfigId)}/capabilities"
+        execute(
+            buildRequest(path, "PUT", emptyList(), json.toRequestBody(JSON_TYPE)),
+            kotlinx.serialization.json.JsonElement.serializer(),
+            notifyUnauthorized = false,
+        )
+        true
+    }.getOrDefault(false)
+
+    /** Builds an authenticated POST request for `/api/v1/ai/provider-relay` fallback streaming. */
+    fun buildProviderRelayRequest(
+        targetUrl: String,
+        headers: Map<String, String>,
+        jsonBody: String,
+    ): Request {
+        val url = baseUrl.newBuilder().apply {
+            encodedPath(baseUrl.encodedPath.trimEnd('/') + "/api/v1/ai/provider-relay")
+        }.build()
+        val relayHeadersJson = buildJsonObject {
+            headers.forEach { (key, value) ->
+                val lower = key.lowercase()
+                if (lower in RELAY_ALLOWED_HEADERS) put(lower, value)
+            }
+        }.toString()
+        val builder = Request.Builder()
+            .url(url)
+            .header("Accept", "text/event-stream")
+            .header("x-edgeever-ai-method", "POST")
+            .header("x-edgeever-ai-target", targetUrl)
+            .header("x-edgeever-ai-headers", relayHeadersJson)
+            .post(jsonBody.toRequestBody(JSON_TYPE))
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        return builder.build()
     }
 
     // Resources
@@ -474,6 +542,25 @@ class ApiClient(
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         private val OCTET_STREAM_TYPE = "application/octet-stream".toMediaType()
         private const val STREAM_BUFFER_BYTES = 64 * 1024
+
+        private val ExplicitNullJson: Json = Json {
+            ignoreUnknownKeys = true
+            explicitNulls = true
+            encodeDefaults = true
+        }
+
+        private val RELAY_ALLOWED_HEADERS = setOf(
+            "authorization",
+            "x-api-key",
+            "x-goog-api-key",
+            "content-type",
+            "accept",
+            "anthropic-version",
+            "anthropic-beta",
+            "anthropic-dangerous-direct-browser-access",
+            "http-referer",
+            "x-title",
+        )
 
         /** Trims, defaults to https://, and strips trailing slashes. */
         fun normalizeBaseUrl(input: String): String {

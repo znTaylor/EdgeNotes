@@ -18,6 +18,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.nullptr.evernotes.data.api.EdgeJson
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -28,6 +29,14 @@ import java.io.SequenceInputStream
 import java.net.URLEncoder
 import java.util.UUID
 import kotlin.coroutines.resume
+
+@Serializable
+data class AiEditorSelection(
+    val from: Int,
+    val to: Int,
+    val markdown: String,
+    val text: String,
+)
 
 /**
  * Hosts the upstream TipTap editor bundle (apps/ios/EditorBundle) in a WebView.
@@ -268,6 +277,70 @@ class NoteEditorView(
                 obj["md"]!!.jsonPrimitive.content to obj["json"]!!.jsonPrimitive.content
             }.getOrNull()
             if (cont.isActive) cont.resume(result)
+        }
+    }
+
+    /** Captures the non-empty editor selection and keeps its range in the JS runtime. */
+    suspend fun captureSelection(): AiEditorSelection? = suspendCancellableCoroutine { cont ->
+        if (!isReady) {
+            cont.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        val js = "window.EdgeEverEditor && window.EdgeEverEditor.captureSelection ? window.EdgeEverEditor.captureSelection() : null;"
+        evaluateJavascript(js) { value ->
+            val selection = runCatching {
+                val parsed = EdgeJson.parseToJsonElement(value)
+                val sel = when (parsed) {
+                    is JsonObject -> EdgeJson.decodeFromJsonElement(AiEditorSelection.serializer(), parsed)
+                    else -> {
+                        val inner = parsed.jsonPrimitive.contentOrNull ?: return@runCatching null
+                        EdgeJson.decodeFromString(AiEditorSelection.serializer(), inner)
+                    }
+                }
+                sel.takeIf { it.markdown.isNotBlank() || it.text.isNotBlank() }
+            }.getOrNull()
+            if (cont.isActive) cont.resume(selection)
+        }
+    }
+
+    /** Inserts after or replaces the range previously captured by [captureSelection]. */
+    suspend fun applySelectionDraft(markdown: String, append: Boolean): Boolean = suspendCancellableCoroutine { cont ->
+        if (!isReady || markdown.isEmpty()) {
+            cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        val markdownB64 = Base64.encodeToString(markdown.toByteArray(), Base64.NO_WRAP)
+        val modeValue = if (append) "append" else "replace"
+        val js = """
+            (function(){
+              try {
+                if (!window.EdgeEverEditor || typeof window.EdgeEverEditor.applySelectionDraft !== 'function') return false;
+                var bin = atob('$markdownB64');
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                var markdown = new TextDecoder('utf-8').decode(bytes);
+                return window.EdgeEverEditor.applySelectionDraft(markdown, '$modeValue') === true;
+              } catch (e) {
+                return false;
+              }
+            })();
+        """.trimIndent()
+        evaluateJavascript(js) { value ->
+            val ok = runCatching { EdgeJson.parseToJsonElement(value).jsonPrimitive.contentOrNull == "true" }.getOrDefault(false)
+            if (cont.isActive) cont.resume(ok)
+        }
+    }
+
+    /** Triggers one TipTap editor undo step (used to revert AI selection edits). */
+    suspend fun undo(): Boolean = suspendCancellableCoroutine { cont ->
+        if (!isReady) {
+            cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        val js = "window.EdgeEverEditor && typeof window.EdgeEverEditor.undo === 'function' ? window.EdgeEverEditor.undo() === true : false;"
+        evaluateJavascript(js) { value ->
+            val ok = runCatching { EdgeJson.parseToJsonElement(value).jsonPrimitive.contentOrNull == "true" }.getOrDefault(false)
+            if (cont.isActive) cont.resume(ok)
         }
     }
 

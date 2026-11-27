@@ -335,3 +335,191 @@ data class TemplateUseBody(
     val notebookId: String,
     val locale: String? = "zh-CN",
 )
+
+// Phase 4: AI Assistant
+
+@Serializable
+data class AiModelConfig(
+    val id: String,
+    val providerConfigId: String,
+    val modelId: String,
+    val displayName: String,
+)
+
+@Serializable
+data class AiProviderConfig(
+    val id: String,
+    val provider: String,
+    val displayName: String,
+    val baseUrl: String,
+    val isEnabled: Boolean = true,
+    val hasApiKey: Boolean = false,
+    val credentialsUnavailable: Boolean = false,
+    val models: List<AiModelConfig> = emptyList(),
+)
+
+@Serializable
+data class AiSettingsResponse(
+    val providers: List<AiProviderConfig> = emptyList(),
+    val defaultModelId: String? = null,
+    val encryptionConfigured: Boolean = true,
+    val readOnly: Boolean = false,
+)
+
+@Serializable
+data class AiDefaultModelUpdateBody(
+    val modelConfigId: String?,
+)
+
+@Serializable
+data class AiPromptTemplate(
+    val id: String,
+    val origin: String = "default",
+    val seedKey: String? = null,
+    val action: String = "custom",
+    val parameterKind: String = "none",
+    val resultMode: String = "both",
+    val nameCustomized: Boolean = false,
+    val descriptionCustomized: Boolean = false,
+    val instructionCustomized: Boolean = false,
+    val name: String = "",
+    val description: String? = null,
+    val instruction: String = "",
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class AiPromptsResponse(val prompts: List<AiPromptTemplate> = emptyList())
+
+@Serializable
+data class AiSegmentationRequest(val depth: Int = 0)
+
+@Serializable
+data class AiSegmentContext(
+    val index: Int,
+    val count: Int,
+    val headingPath: List<String> = emptyList(),
+    val previousSourceTail: String? = null,
+    val previousOutputTail: String? = null,
+)
+
+@Serializable
+data class AiContinuationRequest(
+    val round: Int,
+    val previousOutput: String,
+)
+
+@Serializable
+data class AiGenerateBody(
+    val action: String,
+    val promptId: String? = null,
+    val locale: String? = "zh-CN",
+    val title: String = "",
+    val contentMarkdown: String,
+    val stream: Boolean = true,
+    val targetLanguage: String? = null,
+    val tone: String? = null,
+    val instruction: String? = null,
+    val allowUnboundedOutput: Boolean? = null,
+    val segmentation: AiSegmentationRequest? = null,
+    val segment: AiSegmentContext? = null,
+    val continuation: AiContinuationRequest? = null,
+) {
+    /** Coerces blank optional strings to null and preserves mutual exclusion for continuation. */
+    fun sanitized(): AiGenerateBody {
+        val cleanContinuation = continuation
+        return copy(
+            promptId = promptId?.trim()?.takeIf { it.isNotEmpty() },
+            locale = locale?.trim()?.takeIf { it.length >= 2 },
+            title = title.trim().take(160),
+            targetLanguage = targetLanguage?.trim()?.takeIf { it.isNotEmpty() },
+            tone = tone?.trim()?.takeIf { it.isNotEmpty() },
+            instruction = instruction?.trim()?.takeIf { it.isNotEmpty() }?.take(2_000),
+            segmentation = if (cleanContinuation != null) null else segmentation,
+            segment = if (cleanContinuation != null) null else segment,
+            continuation = cleanContinuation,
+        )
+    }
+}
+
+@Serializable
+data class AiGenerationResultBoundary(
+    val start: String,
+    val end: String,
+)
+
+@Serializable
+data class AiGenerationSegment(
+    val markdown: String,
+    val headingPath: List<String> = emptyList(),
+    val passthrough: Boolean = false,
+)
+
+@Serializable
+data class AiModelCapabilityTarget(
+    val providerConfigId: String,
+    val modelConfigId: String,
+    val configVersion: String,
+)
+
+@Serializable
+data class AiPreparedGeneration(
+    val provider: String,
+    val baseUrl: String,
+    val apiKey: String,
+    val modelId: String,
+    val system: String,
+    val prompt: String,
+    val maxOutputTokens: Int? = null,
+    val resultBoundary: AiGenerationResultBoundary,
+    val segments: List<AiGenerationSegment>? = null,
+    val longGeneration: Boolean? = null,
+    val capabilityTarget: AiModelCapabilityTarget? = null,
+    val detectCapabilities: Boolean? = null,
+)
+
+@Serializable
+data class AiTagSuggestionsBody(
+    val title: String = "",
+    val contentMarkdown: String,
+    val currentTags: List<String> = emptyList(),
+    val locale: String? = "zh-CN",
+) {
+    fun sanitized(): AiTagSuggestionsBody = copy(
+        title = title.trim().take(160),
+        currentTags = currentTags.map { it.trim() }.filter { it.isNotEmpty() }.take(24),
+        locale = locale?.trim()?.takeIf { it.length >= 2 },
+    )
+}
+
+@Serializable
+data class AiPreparedTagSuggestions(
+    val provider: String,
+    val baseUrl: String,
+    val apiKey: String,
+    val modelId: String,
+    val system: String,
+    val prompt: String,
+    val maxOutputTokens: Int = 512,
+    val currentTags: List<String> = emptyList(),
+    val canonicalTags: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class AiTagSuggestion(
+    val name: String,
+    val existing: Boolean,
+)
+
+@Serializable
+data class AiCapabilityReportBody(
+    val provider: String,
+    val modelId: String,
+    val baseUrl: String,
+    val configVersion: String,
+    val maxOutputTokens: Int? = null,
+    val maxInputTokens: Int? = null,
+    val contextWindowTokens: Int? = null,
+    val source: String = "provider-error",
+)

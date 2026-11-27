@@ -26,7 +26,16 @@ class UiPreferences(context: Context) {
         }.apply()
     }
 
+    /** Last target language code selected in the AI Assistant for this account; defaults to English. */
+    fun lastAiTargetLanguage(scope: String): String =
+        prefs.getString(aiLanguageKey(scope), null)?.takeIf { it.isNotBlank() } ?: "en"
+
+    fun setLastAiTargetLanguage(scope: String, language: String) {
+        prefs.edit().putString(aiLanguageKey(scope), language).apply()
+    }
+
     private fun key(scope: String) = "last_notebook:$scope"
+    private fun aiLanguageKey(scope: String) = "last_ai_target_language:$scope"
 
     private companion object {
         const val KEY_COMPRESS_IMAGES = "compress_images"

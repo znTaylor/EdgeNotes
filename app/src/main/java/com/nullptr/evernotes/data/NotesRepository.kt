@@ -184,11 +184,16 @@ class NotesRepository(
 
         val trimmedTitle = title.trim().take(MAX_TITLE)
         val json = payloadJson?.let { runCatching { EdgeJson.parseToJsonElement(it) }.getOrNull() }
+        val nextContentJson = when {
+            json != null -> json
+            effectiveMarkdown == current.contentMarkdown -> current.contentJson
+            else -> MemoDetail.EMPTY_DOC
+        }
         val text = plainText(effectiveMarkdown)
         val updated = current.copy(
             title = trimmedTitle,
             contentMarkdown = effectiveMarkdown,
-            contentJson = json ?: current.contentJson,
+            contentJson = nextContentJson,
             contentText = text,
             excerpt = text.take(160),
             updatedAt = EdgeTime.now(),

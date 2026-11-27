@@ -103,18 +103,78 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nullptr.evernotes.ui.theme.LocalDarkTheme
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
 import kotlin.math.roundToInt
 
-private val INDENT_STEP_DP = 20.dp
-private val ROW_START_PAD_DP = 8.dp
-private val ROW_END_PAD_DP = 12.dp
-private val DRAG_HANDLE_WIDTH_DP = 18.dp
-private val COLLAPSE_SLOT_WIDTH_DP = 18.dp
-private val BULLET_SLOT_WIDTH_DP = 22.dp
+internal val INDENT_STEP_DP = 28.dp
+internal val ROW_START_PAD_DP = 8.dp
+internal val ROW_END_PAD_DP = 12.dp
+internal val DRAG_HANDLE_WIDTH_DP = 18.dp
+internal val COLLAPSE_SLOT_WIDTH_DP = 16.dp
+internal val BULLET_SLOT_WIDTH_DP = 20.dp
+
+internal fun outlinePrefixStartDp(canDrag: Boolean): Dp =
+    ROW_START_PAD_DP + if (canDrag) DRAG_HANDLE_WIDTH_DP else 0.dp
+
+internal fun outlineCollapseStartDp(depth: Int, canDrag: Boolean): Dp =
+    outlinePrefixStartDp(canDrag) + INDENT_STEP_DP * depth
+
+internal fun outlineBulletCenterDp(depth: Int, canDrag: Boolean): Dp =
+    outlineCollapseStartDp(depth, canDrag) + COLLAPSE_SLOT_WIDTH_DP + BULLET_SLOT_WIDTH_DP / 2f
+
+internal fun outlineDragDropDotOffsetDp(targetDepth: Int): Dp =
+    outlineBulletCenterDp(targetDepth, canDrag = true)
+
+internal data class OutlinerFocusTransition(
+    val nextPendingFocusNodeId: String?,
+    val nextLastObservedFocusId: String?,
+    val nextWasReadOnly: Boolean,
+    val clearActiveNote: Boolean,
+)
+
+internal fun resolveOutlinerFocusTransition(
+    readOnly: Boolean,
+    wasReadOnly: Boolean,
+    targetId: String?,
+    isTargetEditable: Boolean,
+    lastObservedFocusId: String?,
+    activeNoteNodeId: String?,
+    currentPendingFocusNodeId: String?,
+): OutlinerFocusTransition {
+    if (readOnly) {
+        return OutlinerFocusTransition(
+            nextPendingFocusNodeId = null,
+            nextLastObservedFocusId = targetId,
+            nextWasReadOnly = true,
+            clearActiveNote = true,
+        )
+    }
+    val becameEditable = wasReadOnly
+    val clearActiveNote = activeNoteNodeId != null && targetId != activeNoteNodeId
+    val effectiveActiveNoteId = if (clearActiveNote) null else activeNoteNodeId
+    val focusChanged = targetId != lastObservedFocusId
+    val nextPending = if (becameEditable || focusChanged) {
+        if (targetId != null && isTargetEditable && effectiveActiveNoteId != targetId) {
+            targetId
+        } else if (targetId == null || !isTargetEditable) {
+            null
+        } else {
+            currentPendingFocusNodeId
+        }
+    } else {
+        currentPendingFocusNodeId
+    }
+    return OutlinerFocusTransition(
+        nextPendingFocusNodeId = nextPending,
+        nextLastObservedFocusId = targetId,
+        nextWasReadOnly = false,
+        clearActiveNote = clearActiveNote,
+    )
+}
 
 private data class OutlineDragState(
     val sourceId: String,
@@ -128,9 +188,10 @@ private data class OutlineDragState(
     val indicatorYInList: Float,
 )
 
-private data class DragPlacement(
+internal data class DragPlacement(
     val targetVisibleIndex: Int,
     val targetDepth: Int,
+    val indicatorSlot: Int,
     val indicatorYInList: Float,
 )
 
@@ -185,7 +246,8 @@ fun OutlinerEditorView(
     val listLayoutCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     var pendingFocusNodeId by remember { mutableStateOf<String?>(null) }
-    var lastObservedFocusId by remember { mutableStateOf(state.focusedNodeId) }
+    var lastObservedFocusId by remember { mutableStateOf<String?>(null) }
+    var wasReadOnly by remember { mutableStateOf(true) }
     var activeNoteNodeId by remember { mutableStateOf<String?>(null) }
     var pendingNoteFocusNodeId by remember { mutableStateOf<String?>(null) }
     var dragState by remember { mutableStateOf<OutlineDragState?>(null) }
@@ -202,21 +264,26 @@ fun OutlinerEditorView(
     }
 
     LaunchedEffect(state.focusedNodeId, readOnly) {
-        if (readOnly) {
-            pendingFocusNodeId = null
-            lastObservedFocusId = state.focusedNodeId
-            return@LaunchedEffect
-        }
         val targetId = state.focusedNodeId
-        if (activeNoteNodeId != null && targetId != activeNoteNodeId) {
+        val targetNode = targetId?.let { findOutlineNode(state.doc.roots, it) }
+        val transition = resolveOutlinerFocusTransition(
+            readOnly = readOnly,
+            wasReadOnly = wasReadOnly,
+            targetId = targetId,
+            isTargetEditable = targetNode != null && targetNode.rawBlock == null,
+            lastObservedFocusId = lastObservedFocusId,
+            activeNoteNodeId = activeNoteNodeId,
+            currentPendingFocusNodeId = pendingFocusNodeId,
+        )
+        pendingFocusNodeId = transition.nextPendingFocusNodeId
+        lastObservedFocusId = transition.nextLastObservedFocusId
+        wasReadOnly = transition.nextWasReadOnly
+        if (transition.clearActiveNote) {
             activeNoteNodeId = null
             pendingNoteFocusNodeId = null
         }
-        if (targetId != lastObservedFocusId) {
-            lastObservedFocusId = targetId
-            if (targetId != null && activeNoteNodeId != targetId) {
-                pendingFocusNodeId = targetId
-            }
+        if (readOnly) {
+            return@LaunchedEffect
         }
         if (targetId != null) {
             val idx = visibleItems.indexOfFirst { it.node.id == targetId }
@@ -457,7 +524,7 @@ fun OutlinerEditorView(
             dragState?.let { activeDrag ->
                 val accent = colorScheme.primary
                 val dotOffsetX = with(density) {
-                    (ROW_START_PAD_DP + INDENT_STEP_DP * activeDrag.targetDepth + DRAG_HANDLE_WIDTH_DP + COLLAPSE_SLOT_WIDTH_DP).toPx()
+                    outlineDragDropDotOffsetDp(activeDrag.targetDepth).toPx()
                 }
                 val endPadPx = with(density) { ROW_END_PAD_DP.toPx() }
                 val strokePx = with(density) { 2.dp.toPx() }
@@ -630,15 +697,8 @@ private fun OutlineRow(
             .drawBehind {
                 if (item.depth > 0) {
                     val strokePx = 1.dp.toPx()
-                    val startPadPx = ROW_START_PAD_DP.toPx()
-                    val stepPx = INDENT_STEP_DP.toPx()
-                    val centerOffsetPx = if (canDrag) {
-                        (DRAG_HANDLE_WIDTH_DP + COLLAPSE_SLOT_WIDTH_DP / 2).toPx()
-                    } else {
-                        (COLLAPSE_SLOT_WIDTH_DP / 2).toPx()
-                    }
                     for (level in 0 until item.depth) {
-                        val x = startPadPx + level * stepPx + centerOffsetPx
+                        val x = outlineBulletCenterDp(level, canDrag).toPx()
                         drawLine(
                             color = guideColor,
                             start = Offset(x, 0f),
@@ -649,7 +709,7 @@ private fun OutlineRow(
                 }
             }
             .padding(
-                start = ROW_START_PAD_DP + INDENT_STEP_DP * item.depth,
+                start = ROW_START_PAD_DP,
                 end = ROW_END_PAD_DP,
                 top = 4.dp,
                 bottom = 4.dp,
@@ -689,6 +749,10 @@ private fun OutlineRow(
             }
         }
 
+        if (item.depth > 0) {
+            Spacer(Modifier.width(INDENT_STEP_DP * item.depth))
+        }
+
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -713,7 +777,7 @@ private fun OutlineRow(
                     },
                     contentDescription = if (node.collapsed) "展开" else "折叠",
                     tint = colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -726,7 +790,7 @@ private fun OutlineRow(
                     modifier = Modifier
                         .width(BULLET_SLOT_WIDTH_DP)
                         .height(prefixHeight)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable(enabled = !readOnly) {
                             controller.toggleTask(node.id)
                             onContentMutated()
@@ -735,7 +799,7 @@ private fun OutlineRow(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(18.dp)
+                            .size(17.dp)
                             .clip(RoundedCornerShape(5.dp))
                             .background(if (checked) colorScheme.primary else Color.Transparent)
                             .border(
@@ -901,6 +965,7 @@ private fun FocusedOutlineNodeTextField(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val focusRequester = remember(node.id) { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     val clampedStart = state.selectionStart.coerceIn(0, node.text.length)
     val clampedEnd = state.selectionEnd.coerceIn(0, node.text.length)
 
@@ -923,7 +988,10 @@ private fun FocusedOutlineNodeTextField(
 
     LaunchedEffect(shouldRequestFocus) {
         if (shouldRequestFocus) {
-            runCatching { focusRequester.requestFocus() }
+            val focused = runCatching { focusRequester.requestFocus() }.isSuccess
+            if (focused) {
+                keyboardController?.show()
+            }
             onConsumeFocusRequest()
         }
     }
@@ -1537,7 +1605,7 @@ private fun handleNewlineInput(
     }
 }
 
-private fun computeDragPlacement(
+internal fun computeDragPlacement(
     items: List<VisibleOutlineItem>,
     selfIndex: Int,
     subtreeEndIndex: Int,
@@ -1549,7 +1617,12 @@ private fun computeDragPlacement(
     viewportHeight: Float,
 ): DragPlacement {
     if (items.isEmpty()) {
-        return DragPlacement(targetVisibleIndex = 0, targetDepth = 0, indicatorYInList = 0f)
+        return DragPlacement(
+            targetVisibleIndex = 0,
+            targetDepth = 0,
+            indicatorSlot = 0,
+            indicatorYInList = 0f,
+        )
     }
 
     val sortedInfos = visibleInfos.sortedBy { it.index }
@@ -1579,13 +1652,19 @@ private fun computeDragPlacement(
         rawTargetDepth.coerceIn(0, maxDepth)
     }
 
+    val indicatorSlot = computeIndicatorSlot(
+        items = items,
+        targetVisibleIndex = targetVisibleIndex,
+        clampedDepth = clampedDepth,
+    )
+
     val indicatorY = when {
         sortedInfos.isEmpty() -> 0f
-        targetVisibleIndex < items.size -> {
-            val match = sortedInfos.firstOrNull { it.index == targetVisibleIndex }
+        indicatorSlot < items.size -> {
+            val match = sortedInfos.firstOrNull { it.index == indicatorSlot }
             when {
                 match != null -> match.offset.toFloat()
-                targetVisibleIndex < sortedInfos.first().index -> 0f
+                indicatorSlot < sortedInfos.first().index -> 0f
                 else -> viewportHeight
             }
         }
@@ -1598,8 +1677,38 @@ private fun computeDragPlacement(
     return DragPlacement(
         targetVisibleIndex = targetVisibleIndex,
         targetDepth = clampedDepth,
+        indicatorSlot = indicatorSlot,
         indicatorYInList = indicatorY,
     )
+}
+
+/**
+ * Resolves the exact visible slot boundary where `OutlineController.dragMove` inserts the dragged
+ * node, placing outdented/sibling drops immediately after the `clampedDepth` ancestor's subtree.
+ */
+private fun computeIndicatorSlot(
+    items: List<VisibleOutlineItem>,
+    targetVisibleIndex: Int,
+    clampedDepth: Int,
+): Int {
+    if (targetVisibleIndex <= 0) return 0
+    val prevIndex = (targetVisibleIndex - 1).coerceAtMost(items.lastIndex)
+    val prevItem = items[prevIndex]
+    if (clampedDepth == prevItem.depth + 1) {
+        return targetVisibleIndex
+    }
+    var ancestorIdx = prevIndex
+    while (ancestorIdx > 0 && items[ancestorIdx].depth > clampedDepth) {
+        ancestorIdx--
+    }
+    if (items[ancestorIdx].depth != clampedDepth) {
+        return targetVisibleIndex
+    }
+    var subtreeEnd = ancestorIdx
+    while (subtreeEnd + 1 < items.size && items[subtreeEnd + 1].depth > clampedDepth) {
+        subtreeEnd++
+    }
+    return subtreeEnd + 1
 }
 
 private fun findOutlineNode(roots: List<OutlineNode>, targetId: String): OutlineNode? {

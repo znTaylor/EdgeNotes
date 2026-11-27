@@ -104,6 +104,8 @@ class NoteViewModel(
         private set
     var viewMode by mutableStateOf(NoteViewMode.RichText)
         private set
+    var switchingMode by mutableStateOf(false)
+        private set
 
     val outlineController = OutlineController()
     var outlineState by mutableStateOf(outlineController.state)
@@ -264,83 +266,100 @@ class NoteViewModel(
         target: NoteViewMode,
         richSnapshot: suspend () -> Pair<String, String>?,
     ) {
-        if (target == viewMode || switchModeJob?.isActive == true) return
+        if (target == viewMode || switchingMode || switchModeJob?.isActive == true) return
         val row = memo ?: return
-        switchModeJob = viewModelScope.launch {
-            val previous = viewMode
-            if (previous == NoteViewMode.RichText) {
-                saveJob?.cancel()
-                val snap = if (editing) richSnapshot() else null
-                if (editing && readOnlyReason == null) {
-                    save(snap)
-                }
-                val latest = scope?.let { repo.resolveMemo(it, memoId.value) } ?: row
-                memo = latest
-                val effectiveMd = if (editing && bodyDirty) {
-                    snap?.first ?: pendingMarkdown ?: savedMarkdown
-                } else {
-                    savedMarkdown
-                }
-                outlineController.load(effectiveMd, markClean = true)
-                bodyDirty = false
-                pendingMarkdown = null
-                pendingJson = null
-                if (target == NoteViewMode.MindMap) {
-                    editing = false
+        switchingMode = true
+        val job = viewModelScope.launch {
+            try {
+                val previous = viewMode
+                if (previous == NoteViewMode.RichText) {
+                    saveJob?.cancel()
+                    val snap = if (editing) richSnapshot() else null
+                    val savedOk = if (editing && readOnlyReason == null) save(snap) else true
+                    if (!savedOk) return@launch
+                    val latest = scope?.let { repo.resolveMemo(it, memoId.value) }
+                    memo = latest ?: row
+                    if (latest != null) {
+                        savedTitle = latest.title.orEmpty()
+                        savedMarkdown = latest.contentMarkdown
+                        savedJson = jsonOf(latest)
+                    }
+                    val effectiveMd = latest?.contentMarkdown ?: if (editing && bodyDirty) {
+                        snap?.first ?: pendingMarkdown ?: savedMarkdown
+                    } else {
+                        savedMarkdown
+                    }
+                    outlineController.load(effectiveMd, markClean = true)
+                    bodyDirty = false
+                    pendingMarkdown = null
+                    pendingJson = null
+                    if (target == NoteViewMode.MindMap) {
+                        editing = false
+                        title = savedTitle
+                    }
+                    viewMode = target
+                    if (target == NoteViewMode.Outliner && editing && readOnlyReason == null) {
+                        focusFirstEditableOutlineNode()
+                    }
+                } else if (target == NoteViewMode.RichText) {
+                    saveJob?.cancel()
+                    val needsSave = readOnlyReason == null &&
+                        (outlineController.state.dirty || bodyDirty || (editing && title != savedTitle))
+                    val savedOk = if (needsSave) save(null) else true
+                    if (!savedOk) return@launch
+                    bodyDirty = false
+                    pendingMarkdown = null
+                    pendingJson = null
+                    val latest = scope?.let { repo.resolveMemo(it, memoId.value) } ?: row
+                    memo = latest
                     savedTitle = latest.title.orEmpty()
                     savedMarkdown = latest.contentMarkdown
                     savedJson = jsonOf(latest)
-                    title = savedTitle
-                }
-                viewMode = target
-                if (target == NoteViewMode.Outliner && editing && readOnlyReason == null) {
-                    focusFirstEditableOutlineNode()
-                }
-            } else if (target == NoteViewMode.RichText) {
-                saveJob?.cancel()
-                val needsSave = readOnlyReason == null &&
-                    (outlineController.state.dirty || (editing && title != savedTitle))
-                if (needsSave) {
-                    save(null)
-                }
-                bodyDirty = false
-                pendingMarkdown = null
-                pendingJson = null
-                val latest = scope?.let { repo.resolveMemo(it, memoId.value) } ?: row
-                memo = latest
-                savedTitle = latest.title.orEmpty()
-                savedMarkdown = latest.contentMarkdown
-                savedJson = jsonOf(latest)
-                viewMode = NoteViewMode.RichText
-                if (editing && readOnlyReason == null) {
-                    val decision = EditorContentSource.resolve(Mode.Editor, savedJson.orEmpty(), latest.contentMarkdown)
-                    _request.value = EditorRequest(Mode.Editor, decision, ++seq)
-                } else {
-                    editing = false
-                    val decision = EditorContentSource.resolve(Mode.Viewer, savedJson.orEmpty(), latest.contentMarkdown)
-                    _request.value = EditorRequest(Mode.Viewer, decision, ++seq)
-                }
-            } else if (target == NoteViewMode.MindMap) {
-                saveJob?.cancel()
-                if (readOnlyReason == null && (outlineController.state.dirty || (editing && title != savedTitle))) {
-                    save(null)
-                }
-                val latest = scope?.let { repo.resolveMemo(it, memoId.value) } ?: row
-                memo = latest
-                if (editing) {
-                    editing = false
-                    outlineController.focusNode(null)
+                    viewMode = NoteViewMode.RichText
+                    if (editing && readOnlyReason == null) {
+                        val decision = EditorContentSource.resolve(Mode.Editor, savedJson.orEmpty(), latest.contentMarkdown)
+                        _request.value = EditorRequest(Mode.Editor, decision, ++seq)
+                    } else {
+                        editing = false
+                        val decision = EditorContentSource.resolve(Mode.Viewer, savedJson.orEmpty(), latest.contentMarkdown)
+                        _request.value = EditorRequest(Mode.Viewer, decision, ++seq)
+                    }
+                } else if (target == NoteViewMode.MindMap) {
+                    saveJob?.cancel()
+                    val needsSave = readOnlyReason == null &&
+                        (outlineController.state.dirty || bodyDirty || (editing && title != savedTitle))
+                    val savedOk = if (needsSave) save(null) else true
+                    if (!savedOk) return@launch
+                    val latest = scope?.let { repo.resolveMemo(it, memoId.value) } ?: row
+                    memo = latest
                     savedTitle = latest.title.orEmpty()
-                    title = savedTitle
+                    savedMarkdown = latest.contentMarkdown
+                    savedJson = jsonOf(latest)
+                    if (!outlineController.state.dirty) {
+                        bodyDirty = false
+                        pendingMarkdown = null
+                        pendingJson = null
+                    }
+                    if (editing) {
+                        editing = false
+                        outlineController.focusNode(null)
+                        title = savedTitle
+                    }
+                    viewMode = NoteViewMode.MindMap
+                } else {
+                    viewMode = target
+                    if (editing && readOnlyReason == null) {
+                        focusFirstEditableOutlineNode()
+                    }
                 }
-                viewMode = NoteViewMode.MindMap
-            } else {
-                viewMode = target
-                if (editing && readOnlyReason == null) {
-                    focusFirstEditableOutlineNode()
-                }
+            } finally {
+                switchingMode = false
             }
         }
+        if (job.isCancelled) {
+            switchingMode = false
+        }
+        switchModeJob = job
     }
 
     fun onOutlinerMutated() {
@@ -398,9 +417,9 @@ class NoteViewModel(
      * serialization differs slightly from the server's, so comparing text alone would
      * create a new revision every time a note is merely opened for editing.
      */
-    private suspend fun save(snapshot: Pair<String, String>? = null) = saveMutex.withLock {
-        val s = scope ?: return@withLock
-        if (readOnlyReason != null) return@withLock
+    private suspend fun save(snapshot: Pair<String, String>? = null): Boolean = saveMutex.withLock {
+        val s = scope ?: return@withLock false
+        if (readOnlyReason != null) return@withLock true
         val inOutlineMode = viewMode != NoteViewMode.RichText
         val outlinerRevAtSave = outlineController.state.revision
         val savedOutliner = inOutlineMode && outlineController.state.dirty
@@ -420,7 +439,7 @@ class NoteViewModel(
                 pendingMarkdown = null
                 pendingJson = null
             }
-            return@withLock
+            return@withLock true
         }
         try {
             val prevSavedMarkdown = savedMarkdown
@@ -442,10 +461,12 @@ class NoteViewModel(
                     pendingJson = null
                 }
             }
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             _messages.emit("保存失败：${describe(e)}")
+            false
         }
     }
 
@@ -1157,12 +1178,15 @@ class NoteViewModel(
     /** Leaves edit mode after saving the editor's final state. */
     fun finishEditing(snapshot: Pair<String, String>?) {
         viewModelScope.launch {
+            switchModeJob?.join()
             saveJob?.cancel()
-            save(if (viewMode == NoteViewMode.RichText) snapshot else null)
+            val savedOk = save(if (viewMode == NoteViewMode.RichText) snapshot else null)
             editing = false
-            bodyDirty = false
-            pendingMarkdown = null
-            pendingJson = null
+            if (savedOk) {
+                bodyDirty = false
+                pendingMarkdown = null
+                pendingJson = null
+            }
             memo?.let { row ->
                 val latest = scope?.let { repo.resolveMemo(it, row.id) } ?: row
                 memo = latest
@@ -1181,6 +1205,7 @@ class NoteViewModel(
 
     /** Called when the screen closes: saves, and drops a new note that was left empty. */
     suspend fun onLeave(snapshot: Pair<String, String>?) {
+        switchModeJob?.join()
         saveJob?.cancel()
         if (editing || (viewMode != NoteViewMode.RichText && outlineController.state.dirty)) {
             save(if (viewMode == NoteViewMode.RichText) snapshot else null)

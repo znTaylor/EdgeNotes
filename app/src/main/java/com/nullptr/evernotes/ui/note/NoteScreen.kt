@@ -479,26 +479,32 @@ fun NoteScreen(
                         if (memo != null) {
                             IconButton(
                                 onClick = {
-                                    vm.switchViewMode(NoteViewMode.Outliner) { null }
-                                    showSearchBar = true
+                                    if (!vm.switchingMode) {
+                                        vm.switchViewMode(NoteViewMode.Outliner) { null }
+                                        showSearchBar = true
+                                    }
                                 },
+                                enabled = !leaving && vm.uploadProgress == null && !vm.switchingMode,
                             ) {
                                 Icon(Icons.Default.Search, contentDescription = "页内查找")
                             }
                             if (!isTrashed) {
-                                IconButton(onClick = ::openShareSheet) {
+                                IconButton(
+                                    onClick = ::openShareSheet,
+                                    enabled = !vm.switchingMode,
+                                ) {
                                     Icon(Icons.Default.Share, contentDescription = "分享与导出")
                                 }
                                 IconButton(
                                     onClick = ::openAiAssistant,
-                                    enabled = !openingAi,
+                                    enabled = !openingAi && !vm.switchingMode,
                                 ) {
                                     Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
                                 }
                             }
                         }
                     } else if (vm.editing) {
-                        val searchEnabled = vm.viewMode != NoteViewMode.RichText || ready
+                        val searchEnabled = !vm.switchingMode && (vm.viewMode != NoteViewMode.RichText || ready)
                         if (memo != null && !isTrashed) {
                             IconButton(
                                 onClick = ::toggleSearchBar,
@@ -508,7 +514,7 @@ fun NoteScreen(
                             }
                             IconButton(
                                 onClick = ::openAiAssistant,
-                                enabled = !openingAi && vm.uploadProgress == null,
+                                enabled = !openingAi && vm.uploadProgress == null && !vm.switchingMode,
                             ) {
                                 Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
                             }
@@ -516,26 +522,26 @@ fun NoteScreen(
                         if (vm.viewMode == NoteViewMode.RichText) {
                             IconButton(
                                 onClick = { showInsertSheet = true },
-                                enabled = vm.uploadProgress == null,
+                                enabled = vm.uploadProgress == null && !vm.switchingMode,
                             ) {
                                 Icon(Icons.Default.AttachFile, contentDescription = "插入图片或附件")
                             }
                         } else if (!isTrashed && vm.currentSession != null) {
                             IconButton(
                                 onClick = { showVoiceSheet = true },
-                                enabled = vm.uploadProgress == null,
+                                enabled = vm.uploadProgress == null && !vm.switchingMode,
                             ) {
                                 Icon(Icons.Default.Mic, contentDescription = "语音速记")
                             }
                         }
                         IconButton(
                             onClick = { scope.launch { vm.finishEditing(takeRichSnapshot()) } },
-                            enabled = vm.uploadProgress == null,
+                            enabled = vm.uploadProgress == null && !vm.switchingMode,
                         ) {
                             Icon(Icons.Default.Check, contentDescription = "完成")
                         }
                     } else if (memo != null) {
-                        val searchEnabled = vm.viewMode != NoteViewMode.RichText || ready
+                        val searchEnabled = !vm.switchingMode && (vm.viewMode != NoteViewMode.RichText || ready)
                         IconButton(
                             onClick = ::toggleSearchBar,
                             enabled = searchEnabled,
@@ -543,16 +549,22 @@ fun NoteScreen(
                             Icon(Icons.Default.Search, contentDescription = "页内查找")
                         }
                         if (!isTrashed) {
-                            IconButton(onClick = ::openShareSheet) {
+                            IconButton(
+                                onClick = ::openShareSheet,
+                                enabled = !vm.switchingMode,
+                            ) {
                                 Icon(Icons.Default.Share, contentDescription = "分享与导出")
                             }
                             IconButton(
                                 onClick = ::openAiAssistant,
-                                enabled = !openingAi,
+                                enabled = !openingAi && !vm.switchingMode,
                             ) {
                                 Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
                             }
-                            IconButton(onClick = vm::startEditing, enabled = vm.readOnlyReason == null) {
+                            IconButton(
+                                onClick = vm::startEditing,
+                                enabled = vm.readOnlyReason == null && !vm.switchingMode,
+                            ) {
                                 Icon(Icons.Default.Edit, contentDescription = "编辑")
                             }
                         }
@@ -853,9 +865,9 @@ fun NoteScreen(
             if (memo != null) {
                 NoteViewModeBar(
                     selected = vm.viewMode,
-                    enabled = !leaving && vm.uploadProgress == null,
+                    enabled = !leaving && vm.uploadProgress == null && !vm.switchingMode,
                     onSelect = { target ->
-                        if (target != vm.viewMode) {
+                        if (target != vm.viewMode && !vm.switchingMode) {
                             if (target == NoteViewMode.MindMap && showSearchBar) {
                                 toggleSearchBar()
                             } else if (vm.viewMode == NoteViewMode.RichText && showSearchBar) {
@@ -970,7 +982,9 @@ fun NoteScreen(
                                 activeSearchNodeId = activeOutlinerNodeId,
                                 onContentMutated = vm::onOutlinerMutated,
                                 onSwitchToRichTextForRawBlock = {
-                                    vm.switchViewMode(NoteViewMode.RichText) { takeRichSnapshot() }
+                                    if (!vm.switchingMode) {
+                                        vm.switchViewMode(NoteViewMode.RichText) { takeRichSnapshot() }
+                                    }
                                 },
                                 modifier = Modifier.fillMaxSize(),
                             )

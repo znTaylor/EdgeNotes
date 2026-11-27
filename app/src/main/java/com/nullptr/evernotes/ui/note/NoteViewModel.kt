@@ -380,13 +380,15 @@ class NoteViewModel(
 
     private fun focusFirstEditableOutlineNode() {
         val visible = outlineController.visibleItems()
+        val zoomedRoot = outlineController.zoomedRootNode()?.takeIf { it.rawBlock == null }
         val currentFocusId = outlineController.state.focusedNodeId
-        val existingValid = currentFocusId != null && visible.any {
-            it.node.id == currentFocusId && it.node.rawBlock == null
-        }
+        val existingValid = currentFocusId != null && (
+            visible.any { it.node.id == currentFocusId && it.node.rawBlock == null } ||
+                currentFocusId == zoomedRoot?.id
+            )
         if (existingValid) return
-        val firstEditable = visible.firstOrNull { it.node.rawBlock == null }?.node ?: return
-        outlineController.focusNode(firstEditable.id, firstEditable.text.length, firstEditable.text.length)
+        val target = visible.firstOrNull { it.node.rawBlock == null }?.node ?: zoomedRoot ?: return
+        outlineController.focusNode(target.id, target.text.length, target.text.length)
     }
 
     fun onTitleChange(value: String) {

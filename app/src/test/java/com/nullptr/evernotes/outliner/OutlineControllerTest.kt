@@ -221,10 +221,12 @@ class OutlineControllerTest {
         assertEquals(0, c.state.selectionEnd)
         assertFalse(c.state.dirty)
 
-        // zoomTo a leaf node sets focusedNodeId = null
+        // zoomTo a leaf node keeps/focuses the leaf node itself so its zoomed header is editable without dirtying
         c.zoomTo(b1Id)
         assertEquals(b1Id, c.state.zoomedRootId)
-        assertNull(c.state.focusedNodeId)
+        assertEquals(b1Id, c.state.focusedNodeId)
+        assertEquals(0, c.state.selectionStart)
+        assertEquals(0, c.state.selectionEnd)
         assertFalse(c.state.dirty)
 
         // When focus is already a strict descendant of the zoom target (e.g. A1a inside A), zoomTo(A) keeps it
@@ -257,5 +259,71 @@ class OutlineControllerTest {
         assertEquals(listOf(soleChildId), c.visibleItems().map { it.node.id })
         assertEquals(soleChildId, c.state.focusedNodeId)
         assertFalse(c.state.dirty)
+    }
+
+    @Test
+    fun zoomedLeafRootSupportsEditingEnterCreatesChildAndGuardsStructure() {
+        val c = controller("- A\n  - B\n- Leaf")
+        val aId = c.state.doc.roots[0].id
+        val leafId = c.state.doc.roots[1].id
+
+        c.focusNode(aId, 0, 0)
+        c.zoomTo(leafId)
+        assertEquals(leafId, c.state.zoomedRootId)
+        assertEquals(leafId, c.state.focusedNodeId)
+        assertEquals(4, c.state.selectionStart)
+        assertEquals(4, c.state.selectionEnd)
+        assertFalse(c.state.dirty)
+        assertEquals(leafId, c.zoomedRootNode()?.id)
+
+        // Structural moves/indent/outdent and backspaceAtStart are all disabled for zoomedRootId
+        assertFalse(c.canIndent(leafId))
+        assertFalse(c.indent(leafId))
+        assertFalse(c.canOutdent(leafId))
+        assertFalse(c.outdent(leafId))
+        assertFalse(c.canMoveUp(leafId))
+        assertFalse(c.moveUp(leafId))
+        assertFalse(c.canMoveDown(leafId))
+        assertFalse(c.moveDown(leafId))
+        c.backspaceAtStart(leafId)
+        assertEquals(2, c.state.doc.roots.size)
+        assertEquals(leafId, c.state.zoomedRootId)
+        assertFalse(c.state.dirty)
+
+        // Typing on zoomed root title updates it; empty title + backspace still does not delete or exit zoom
+        c.updateText(leafId, "")
+        c.backspaceAtStart(leafId)
+        assertEquals(2, c.state.doc.roots.size)
+        assertEquals(leafId, c.state.zoomedRootId)
+
+        c.updateText(leafId, "叶子标题")
+        assertEquals("叶子标题", c.zoomedRootNode()?.text)
+
+        // Pressing Enter at end of zoomed root creates an empty first child and focuses it
+        c.enterAt(leafId, cursorOffset = 4)
+        val firstChildId = c.state.doc.roots[1].children.single().id
+        assertFalse(c.state.doc.roots[1].collapsed)
+        assertEquals(firstChildId, c.state.focusedNodeId)
+        assertEquals(0, c.state.selectionStart)
+        assertEquals(0, c.state.selectionEnd)
+        assertEquals("", c.state.doc.roots[1].children.single().text)
+        assertTrue(c.state.dirty)
+
+        // Undo removes the newly inserted child and restores focus on zoomed leaf
+        assertTrue(c.undo())
+        assertTrue(c.state.doc.roots[1].children.isEmpty())
+        assertEquals(leafId, c.state.focusedNodeId)
+
+        // Mid-line Enter splits suffix into new first child
+        c.enterAt(leafId, cursorOffset = 2)
+        val splitChild = c.state.doc.roots[1].children.single()
+        assertEquals("叶子", c.state.doc.roots[1].text)
+        assertEquals("标题", splitChild.text)
+        assertEquals(splitChild.id, c.state.focusedNodeId)
+
+        // addChild appends a subsequent child and focuses it
+        val secondChildId = c.addChild(leafId)
+        assertEquals(listOf(splitChild.id, secondChildId), c.state.doc.roots[1].children.map { it.id })
+        assertEquals(secondChildId, c.state.focusedNodeId)
     }
 }

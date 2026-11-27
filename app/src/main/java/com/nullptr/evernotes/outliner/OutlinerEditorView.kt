@@ -144,6 +144,7 @@ internal fun resolveOutlinerFocusTransition(
     lastObservedFocusId: String?,
     activeNoteNodeId: String?,
     currentPendingFocusNodeId: String?,
+    zoomChanged: Boolean = false,
 ): OutlinerFocusTransition {
     if (readOnly) {
         return OutlinerFocusTransition(
@@ -154,10 +155,10 @@ internal fun resolveOutlinerFocusTransition(
         )
     }
     val becameEditable = wasReadOnly
-    val clearActiveNote = activeNoteNodeId != null && targetId != activeNoteNodeId
+    val clearActiveNote = activeNoteNodeId != null && (targetId != activeNoteNodeId || zoomChanged)
     val effectiveActiveNoteId = if (clearActiveNote) null else activeNoteNodeId
     val focusChanged = targetId != lastObservedFocusId
-    val nextPending = if (becameEditable || focusChanged) {
+    val nextPending = if (becameEditable || focusChanged || zoomChanged) {
         if (targetId != null && isTargetEditable && effectiveActiveNoteId != targetId) {
             targetId
         } else if (targetId == null || !isTargetEditable) {
@@ -238,6 +239,9 @@ fun OutlinerEditorView(
     val breadcrumbs = remember(state.doc, state.zoomedRootId) {
         controller.breadcrumbs()
     }
+    val zoomedRootNode = remember(state.doc, state.zoomedRootId) {
+        controller.zoomedRootNode()
+    }
     val focusedNode = remember(state.doc, state.focusedNodeId) {
         state.focusedNodeId?.let { findOutlineNode(state.doc.roots, it) }
     }
@@ -247,6 +251,7 @@ fun OutlinerEditorView(
 
     var pendingFocusNodeId by remember { mutableStateOf<String?>(null) }
     var lastObservedFocusId by remember { mutableStateOf<String?>(null) }
+    var lastObservedZoomedRootId by remember { mutableStateOf<String?>(null) }
     var wasReadOnly by remember { mutableStateOf(true) }
     var activeNoteNodeId by remember { mutableStateOf<String?>(null) }
     var pendingNoteFocusNodeId by remember { mutableStateOf<String?>(null) }
@@ -263,9 +268,10 @@ fun OutlinerEditorView(
         }
     }
 
-    LaunchedEffect(state.focusedNodeId, readOnly) {
+    LaunchedEffect(state.focusedNodeId, state.zoomedRootId, readOnly) {
         val targetId = state.focusedNodeId
         val targetNode = targetId?.let { findOutlineNode(state.doc.roots, it) }
+        val zoomChanged = state.zoomedRootId != lastObservedZoomedRootId
         val transition = resolveOutlinerFocusTransition(
             readOnly = readOnly,
             wasReadOnly = wasReadOnly,
@@ -274,9 +280,11 @@ fun OutlinerEditorView(
             lastObservedFocusId = lastObservedFocusId,
             activeNoteNodeId = activeNoteNodeId,
             currentPendingFocusNodeId = pendingFocusNodeId,
+            zoomChanged = zoomChanged,
         )
         pendingFocusNodeId = transition.nextPendingFocusNodeId
         lastObservedFocusId = transition.nextLastObservedFocusId
+        lastObservedZoomedRootId = state.zoomedRootId
         wasReadOnly = transition.nextWasReadOnly
         if (transition.clearActiveNote) {
             activeNoteNodeId = null
@@ -321,6 +329,50 @@ fun OutlinerEditorView(
                 breadcrumbs = breadcrumbs,
                 onSelect = { targetId -> controller.zoomTo(targetId) },
             )
+            zoomedRootNode?.takeIf { it.rawBlock == null }?.let { rootNode ->
+                ZoomedRootHeader(
+                    node = rootNode,
+                    controller = controller,
+                    state = state,
+                    readOnly = readOnly,
+                    isActiveSearchMatch = rootNode.id == activeSearchNodeId,
+                    inlineStyles = inlineStyles,
+                    editVisualTransformation = editVisualTransformation,
+                    noteFont = noteFont,
+                    pendingFocusNodeId = pendingFocusNodeId,
+                    onConsumeFocusRequest = { id ->
+                        if (pendingFocusNodeId == id) pendingFocusNodeId = null
+                    },
+                    isNoteExpanded = rootNode.note.isNotEmpty() || activeNoteNodeId == rootNode.id,
+                    isNoteEditing = !readOnly && activeNoteNodeId == rootNode.id,
+                    pendingNoteFocus = !readOnly && pendingNoteFocusNodeId == rootNode.id,
+                    onConsumeNoteFocus = { id ->
+                        if (pendingNoteFocusNodeId == id) pendingNoteFocusNodeId = null
+                    },
+                    onRequestNoteEdit = {
+                        activeNoteNodeId = rootNode.id
+                        pendingNoteFocusNodeId = rootNode.id
+                        lastObservedFocusId = rootNode.id
+                        pendingFocusNodeId = null
+                        if (state.focusedNodeId != rootNode.id) {
+                            controller.focusNode(rootNode.id, rootNode.text.length, rootNode.text.length)
+                        }
+                    },
+                    onNoteFocusGain = {
+                        if (state.focusedNodeId != rootNode.id) {
+                            lastObservedFocusId = rootNode.id
+                            pendingFocusNodeId = null
+                            controller.focusNode(rootNode.id, rootNode.text.length, rootNode.text.length)
+                        }
+                    },
+                    onNoteBlur = {
+                        if (activeNoteNodeId == rootNode.id) {
+                            activeNoteNodeId = null
+                        }
+                    },
+                    onContentMutated = onContentMutated,
+                )
+            }
         }
 
         Box(
@@ -496,6 +548,59 @@ fun OutlinerEditorView(
                     )
                 }
 
+                if (zoomedRootNode != null && visibleItems.isEmpty() && !isSearchFiltering) {
+                    if (!readOnly) {
+                        item(key = "__outliner_empty_add_child__") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillParentMaxWidth()
+                                    .clickable {
+                                        val newId = controller.addChild(zoomedRootNode.id)
+                                        if (newId.isNotEmpty()) {
+                                            pendingFocusNodeId = newId
+                                            onContentMutated()
+                                        }
+                                    }
+                                    .padding(
+                                        start = outlineCollapseStartDp(0, canDrag = true) + COLLAPSE_SLOT_WIDTH_DP,
+                                        end = ROW_END_PAD_DP,
+                                        top = 10.dp,
+                                        bottom = 10.dp,
+                                    ),
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.width(BULLET_SLOT_WIDTH_DP),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(5.5.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+                                    )
+                                }
+                                Text(
+                                    text = "添加子项…",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = noteFont),
+                                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                )
+                            }
+                        }
+                    } else {
+                        item(key = "__outliner_empty_readonly_hint__") {
+                            Text(
+                                text = "暂无子项，双击可编辑",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = noteFont),
+                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier
+                                    .fillParentMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                            )
+                        }
+                    }
+                }
+
                 if (!readOnly) {
                     item(key = "__outliner_trailing_space__") {
                         Spacer(
@@ -514,6 +619,12 @@ fun OutlinerEditorView(
                                             lastEditable.text.length,
                                         )
                                         pendingFocusNodeId = lastEditable.id
+                                    } else if (!isSearchFiltering) {
+                                        val newId = controller.addChild(state.zoomedRootId)
+                                        if (newId.isNotEmpty()) {
+                                            pendingFocusNodeId = newId
+                                            onContentMutated()
+                                        }
                                     }
                                 },
                         )
@@ -643,6 +754,178 @@ private fun ZoomBreadcrumbBar(
                 }
             }
             HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.5f))
+        }
+    }
+}
+
+@Composable
+private fun ZoomedRootHeader(
+    node: OutlineNode,
+    controller: OutlineController,
+    state: OutlineState,
+    readOnly: Boolean,
+    isActiveSearchMatch: Boolean,
+    inlineStyles: OutlineInlineStyles,
+    @Suppress("DEPRECATION") editVisualTransformation: VisualTransformation,
+    noteFont: FontFamily?,
+    pendingFocusNodeId: String?,
+    onConsumeFocusRequest: (String) -> Unit,
+    isNoteExpanded: Boolean,
+    isNoteEditing: Boolean,
+    pendingNoteFocus: Boolean,
+    onConsumeNoteFocus: (String) -> Unit,
+    onRequestNoteEdit: () -> Unit,
+    onNoteFocusGain: () -> Unit,
+    onNoteBlur: (String) -> Unit,
+    onContentMutated: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isFocusedNode = !readOnly && state.focusedNodeId == node.id && node.rawBlock == null
+    val titleStyle = zoomedRootTextStyle(
+        headingLevel = node.headingLevel,
+        checked = node.taskState == OutlineTaskState.Checked,
+        noteFont = noteFont,
+        normalColor = colorScheme.onSurface,
+        checkedColor = colorScheme.onSurface.copy(alpha = 0.45f),
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (isActiveSearchMatch) colorScheme.primaryContainer.copy(alpha = 0.32f) else Color.Transparent,
+            ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+        ) {
+            if (node.taskState != OutlineTaskState.None) {
+                OutlineTaskCheckbox(
+                    checked = node.taskState == OutlineTaskState.Checked,
+                    readOnly = readOnly,
+                    boxSize = 18.dp,
+                    slotModifier = Modifier.padding(top = 5.dp),
+                    onToggle = {
+                        controller.toggleTask(node.id)
+                        onContentMutated()
+                    },
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                if (isFocusedNode) {
+                    FocusedOutlineNodeTextField(
+                        node = node,
+                        controller = controller,
+                        state = state,
+                        textStyle = titleStyle,
+                        editVisualTransformation = editVisualTransformation,
+                        shouldRequestFocus = pendingFocusNodeId == node.id,
+                        onConsumeFocusRequest = { onConsumeFocusRequest(node.id) },
+                        onContentMutated = onContentMutated,
+                        placeholder = "输入标题…",
+                    )
+                } else {
+                    val formatted = remember(node.text, inlineStyles) {
+                        OutlineInlineFormatter.formatReadOnly(node.text, inlineStyles)
+                    }
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .let { mod ->
+                                if (!readOnly) {
+                                    mod.clickable(
+                                        interactionSource = null,
+                                        indication = null,
+                                    ) {
+                                        controller.focusNode(node.id, node.text.length, node.text.length)
+                                    }
+                                } else {
+                                    mod
+                                }
+                            }
+                            .padding(vertical = 2.dp),
+                    ) {
+                        if (node.text.isEmpty()) {
+                            Text(
+                                text = "无标题",
+                                style = titleStyle.copy(
+                                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                ),
+                            )
+                        } else {
+                            Text(
+                                text = formatted,
+                                style = titleStyle,
+                            )
+                        }
+                    }
+                }
+
+                if (isNoteExpanded) {
+                    OutlineSubNoteBlock(
+                        node = node,
+                        controller = controller,
+                        readOnly = readOnly,
+                        isEditing = isNoteEditing,
+                        pendingFocus = pendingNoteFocus,
+                        noteFont = noteFont,
+                        onConsumeFocus = { onConsumeNoteFocus(node.id) },
+                        onRequestEdit = onRequestNoteEdit,
+                        onFocusGain = onNoteFocusGain,
+                        onBlur = onNoteBlur,
+                        onContentMutated = onContentMutated,
+                    )
+                }
+            }
+        }
+        HorizontalDivider(
+            color = colorScheme.outlineVariant.copy(alpha = 0.35f),
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+    }
+}
+
+@Composable
+private fun OutlineTaskCheckbox(
+    checked: Boolean,
+    readOnly: Boolean,
+    boxSize: Dp,
+    slotModifier: Modifier,
+    onToggle: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = slotModifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(enabled = !readOnly, onClick = onToggle),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(boxSize)
+                .clip(RoundedCornerShape(5.dp))
+                .background(if (checked) colorScheme.primary else Color.Transparent)
+                .border(
+                    width = 1.5.dp,
+                    color = if (checked) colorScheme.primary else colorScheme.outline,
+                    shape = RoundedCornerShape(5.dp),
+                ),
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = "已完成",
+                    tint = colorScheme.onPrimary,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
         }
     }
 }
@@ -784,40 +1067,18 @@ private fun OutlineRow(
 
         if (node.rawBlock == null) {
             if (node.taskState != OutlineTaskState.None) {
-                val checked = node.taskState == OutlineTaskState.Checked
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
+                OutlineTaskCheckbox(
+                    checked = node.taskState == OutlineTaskState.Checked,
+                    readOnly = readOnly,
+                    boxSize = 17.dp,
+                    slotModifier = Modifier
                         .width(BULLET_SLOT_WIDTH_DP)
-                        .height(prefixHeight)
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(enabled = !readOnly) {
-                            controller.toggleTask(node.id)
-                            onContentMutated()
-                        },
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(17.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(if (checked) colorScheme.primary else Color.Transparent)
-                            .border(
-                                width = 1.5.dp,
-                                color = if (checked) colorScheme.primary else colorScheme.outline,
-                                shape = RoundedCornerShape(5.dp),
-                            ),
-                    ) {
-                        if (checked) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = "已完成",
-                                tint = colorScheme.onPrimary,
-                                modifier = Modifier.size(12.dp),
-                            )
-                        }
-                    }
-                }
+                        .height(prefixHeight),
+                    onToggle = {
+                        controller.toggleTask(node.id)
+                        onContentMutated()
+                    },
+                )
             } else {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -962,6 +1223,7 @@ private fun FocusedOutlineNodeTextField(
     shouldRequestFocus: Boolean,
     onConsumeFocusRequest: () -> Unit,
     onContentMutated: () -> Unit,
+    placeholder: String = "输入内容…",
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val focusRequester = remember(node.id) { FocusRequester() }
@@ -1086,7 +1348,7 @@ private fun FocusedOutlineNodeTextField(
             Box(Modifier.fillMaxWidth()) {
                 if (tfv.text.isEmpty()) {
                     Text(
-                        text = "输入内容…",
+                        text = placeholder,
                         style = textStyle.copy(
                             color = colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
                         ),
@@ -1549,6 +1811,29 @@ private fun outlineNodeTextStyle(
         2 -> Triple(18.sp, 25.sp, FontWeight.Bold)
         3 -> Triple(16.5.sp, 23.sp, FontWeight.SemiBold)
         else -> Triple(15.5.sp, 22.sp, FontWeight.Normal)
+    }
+    return TextStyle(
+        fontSize = size,
+        lineHeight = lineHeight,
+        fontWeight = weight,
+        fontFamily = noteFont,
+        color = if (checked) checkedColor else normalColor,
+        textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None,
+    )
+}
+
+private fun zoomedRootTextStyle(
+    headingLevel: Int,
+    checked: Boolean,
+    noteFont: FontFamily?,
+    normalColor: Color,
+    checkedColor: Color,
+): TextStyle {
+    val (size, lineHeight, weight) = when (headingLevel) {
+        1 -> Triple(22.sp, 30.sp, FontWeight.Bold)
+        2 -> Triple(20.sp, 28.sp, FontWeight.Bold)
+        3 -> Triple(18.5.sp, 26.sp, FontWeight.SemiBold)
+        else -> Triple(20.sp, 28.sp, FontWeight.Bold)
     }
     return TextStyle(
         fontSize = size,

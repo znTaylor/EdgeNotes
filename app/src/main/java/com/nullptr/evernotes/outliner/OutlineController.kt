@@ -183,6 +183,33 @@ class OutlineController(
 
         val cursor = cursorOffset.coerceIn(0, node.text.length)
 
+        // Zoomed page header creates a new first child inside the zoomed subtree rather than
+        // outdenting or spawning an invisible sibling outside the zoom scope.
+        if (nodeId == state.zoomedRootId) {
+            pushStructuralUndo()
+            val prefix = node.text.substring(0, cursor)
+            val suffix = node.text.substring(cursor)
+            val newChild = OutlineNode(
+                id = idGenerator(),
+                text = suffix,
+            )
+            val updatedRoots = updateNode(state.doc.roots, nodeId) { target ->
+                target.copy(
+                    text = prefix,
+                    collapsed = false,
+                    children = listOf(newChild) + target.children,
+                )
+            }
+            emitState(
+                doc = OutlineDocument(updatedRoots),
+                focusedNodeId = newChild.id,
+                selectionStart = 0,
+                selectionEnd = 0,
+                dirty = true,
+            )
+            return
+        }
+
         // 1. Empty indented leaf outdents back one level
         if (node.text.isEmpty() && node.children.isEmpty() && canOutdent(nodeId)) {
             outdent(nodeId)
@@ -248,6 +275,7 @@ class OutlineController(
         val loc = findLocation(state.doc.roots, nodeId) ?: return
         val node = loc.node
         if (node.rawBlock != null) return
+        if (nodeId == state.zoomedRootId) return
 
         val visible = visibleItems()
         val visIndex = visible.indexOfFirst { it.node.id == nodeId }
@@ -363,6 +391,7 @@ class OutlineController(
     }
 
     fun canIndent(nodeId: String): Boolean {
+        if (nodeId == state.zoomedRootId) return false
         val loc = findLocation(state.doc.roots, nodeId) ?: return false
         if (loc.index <= 0) return false
         return loc.siblings[loc.index - 1].rawBlock == null
@@ -372,6 +401,7 @@ class OutlineController(
      * Indents [nodeId] under its preceding sibling and expands that sibling.
      */
     fun indent(nodeId: String): Boolean {
+        if (nodeId == state.zoomedRootId) return false
         val loc = findLocation(state.doc.roots, nodeId) ?: return false
         if (loc.index <= 0) return false
         val prevSibling = loc.siblings[loc.index - 1]
@@ -402,6 +432,7 @@ class OutlineController(
     }
 
     fun canOutdent(nodeId: String): Boolean {
+        if (nodeId == state.zoomedRootId) return false
         val loc = findLocation(state.doc.roots, nodeId) ?: return false
         val parentId = loc.parentId ?: return false
         return state.zoomedRootId == null || parentId != state.zoomedRootId
@@ -438,6 +469,7 @@ class OutlineController(
     }
 
     fun canMoveUp(nodeId: String): Boolean {
+        if (nodeId == state.zoomedRootId) return false
         val loc = findLocation(state.doc.roots, nodeId) ?: return false
         return loc.index > 0
     }
@@ -446,12 +478,14 @@ class OutlineController(
      * Swaps [nodeId] with its preceding sibling.
      */
     fun moveUp(nodeId: String): Boolean {
+        if (nodeId == state.zoomedRootId) return false
         val loc = findLocation(state.doc.roots, nodeId) ?: return false
         if (loc.index <= 0) return false
         return swapSiblings(loc.parentId, loc.index - 1, loc.index)
     }
 
     fun canMoveDown(nodeId: String): Boolean {
+        if (nodeId == state.zoomedRootId) return false
         val loc = findLocation(state.doc.roots, nodeId) ?: return false
         return loc.index < loc.siblings.lastIndex
     }
@@ -460,6 +494,7 @@ class OutlineController(
      * Swaps [nodeId] with its following sibling.
      */
     fun moveDown(nodeId: String): Boolean {
+        if (nodeId == state.zoomedRootId) return false
         val loc = findLocation(state.doc.roots, nodeId) ?: return false
         if (loc.index >= loc.siblings.lastIndex) return false
         return swapSiblings(loc.parentId, loc.index, loc.index + 1)
@@ -761,24 +796,35 @@ class OutlineController(
         val isStrictDescendant = currentFocus != null &&
             currentFocus != nodeId &&
             isAncestor(state.doc.roots, ancestorId = nodeId, descendantId = currentFocus)
+        val firstChild = firstVisibleEditableNode(target.children)
         val nextFocus = if (isStrictDescendant) {
             currentFocus
         } else {
-            firstVisibleEditableNode(target.children)?.id
+            firstChild?.id ?: nodeId
         }
         val focusChanged = nextFocus != currentFocus
         if (focusChanged) {
             resetCoalescing()
         }
+        val (nextSelStart, nextSelEnd) = when {
+            !focusChanged -> state.selectionStart to state.selectionEnd
+            nextFocus == nodeId -> target.text.length to target.text.length
+            else -> 0 to 0
+        }
         if (state.zoomedRootId != nodeId || focusChanged) {
             emitState(
                 zoomedRootId = nodeId,
                 focusedNodeId = nextFocus,
-                selectionStart = if (focusChanged) 0 else state.selectionStart,
-                selectionEnd = if (focusChanged) 0 else state.selectionEnd,
+                selectionStart = nextSelStart,
+                selectionEnd = nextSelEnd,
             )
         }
     }
+
+    /**
+     * Returns the currently zoomed root [OutlineNode], or `null` when viewing the whole document.
+     */
+    fun zoomedRootNode(): OutlineNode? = state.zoomedRootId?.let { findNode(state.doc.roots, it) }
 
     /**
      * Navigates one level up from the current [OutlineState.zoomedRootId].

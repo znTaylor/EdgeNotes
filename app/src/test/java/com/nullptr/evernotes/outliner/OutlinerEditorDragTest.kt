@@ -354,6 +354,20 @@ class OutlinerEditorDragTest {
             currentPendingFocusNodeId = "n1",
         )
         assertNull(rawGuard.nextPendingFocusNodeId)
+
+        // Zooming into/out of an already-focused node re-requests focus for the newly mounted header/row
+        val zoomRemount = resolveOutlinerFocusTransition(
+            readOnly = false,
+            wasReadOnly = false,
+            targetId = "n2",
+            isTargetEditable = true,
+            lastObservedFocusId = "n2",
+            activeNoteNodeId = "n2",
+            currentPendingFocusNodeId = null,
+            zoomChanged = true,
+        )
+        assertEquals("n2", zoomRemount.nextPendingFocusNodeId)
+        assertTrue(zoomRemount.clearActiveNote)
     }
 
     @Test

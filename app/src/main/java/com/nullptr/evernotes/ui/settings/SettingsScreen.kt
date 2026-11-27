@@ -1,0 +1,261 @@
+package com.nullptr.evernotes.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.nullptr.evernotes.AppContainer
+import com.nullptr.evernotes.BuildConfig
+import com.nullptr.evernotes.data.db.OutboxEntity
+import com.nullptr.evernotes.data.sync.createPayload
+import com.nullptr.evernotes.data.sync.updatePayload
+import com.nullptr.evernotes.ui.common.displayTitle
+import com.nullptr.evernotes.ui.common.formatRelative
+import com.nullptr.evernotes.ui.theme.NoteFont
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SettingsViewModel(private val container: AppContainer) : ViewModel() {
+    val session = container.sessions.session
+    val sync = container.sync.state
+
+    val outbox = session.flatMapLatest { s -> if (s == null) flowOf(emptyList()) else container.notes.outboxItems(s.scope) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val lastSyncedAt = session.flatMapLatest { s -> if (s == null) flowOf(null) else container.notes.lastSyncedAt(s.scope) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun syncNow() {
+        viewModelScope.launch { container.sync.syncNow(force = true) }
+    }
+
+    val noteFont = container.noteFonts.selected
+
+    /** WenKai family for the option label itself, so the choice previews the font. */
+    val wenkaiPreview = kotlinx.coroutines.flow.MutableStateFlow<androidx.compose.ui.text.font.FontFamily?>(null)
+
+    init {
+        viewModelScope.launch {
+            runCatching {
+                val file = container.noteFonts.wenkaiFile()
+                wenkaiPreview.value = androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(file))
+            }
+        }
+    }
+
+    fun selectFont(font: NoteFont) = container.noteFonts.select(font)
+
+    fun discard(item: OutboxEntity) {
+        val s = session.value ?: return
+        viewModelScope.launch {
+            runCatching { container.notes.discardOutboxItem(s, item) }
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            container.auth.logout()
+            container.resourceCache.clear()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
+    val session by vm.session.collectAsState()
+    val sync by vm.sync.collectAsState()
+    val outbox by vm.outbox.collectAsState()
+    val lastSynced by vm.lastSyncedAt.collectAsState()
+    var confirmLogout by remember { mutableStateOf(false) }
+    val uri = LocalUriHandler.current
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("设置") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
+                },
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        ) {
+            item {
+                Section("账户") {
+                    val user = session?.user
+                    Line("用户", user?.displayName?.let { "$it（${user.username}）" } ?: user?.username.orEmpty())
+                    Line("服务器", session?.baseUrl.orEmpty())
+                    Line("角色", when (user?.role) { "owner" -> "所有者"; "admin" -> "管理员"; else -> "成员" })
+                }
+            }
+            item {
+                Section("同步") {
+                    Line("上次同步", lastSynced?.let { formatRelative(it) } ?: "尚未同步")
+                    Line("待上传", if (outbox.isEmpty()) "无" else "${outbox.size} 条")
+                    sync.lastError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    Button(onClick = vm::syncNow, enabled = !sync.running, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (sync.running) "同步中…" else "立即同步")
+                    }
+                }
+            }
+            if (outbox.isNotEmpty()) {
+                item { Text("未同步的修改", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp)) }
+                items(outbox, key = { it.id }) { item -> OutboxRow(item, onDiscard = { vm.discard(item) }) }
+            }
+            item {
+                Section("笔记字体") {
+                    val selectedFont by vm.noteFont.collectAsState()
+                    NoteFont.entries.forEach { font ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(selected = font == selectedFont, role = Role.RadioButton) { vm.selectFont(font) },
+                        ) {
+                            RadioButton(selected = font == selectedFont, onClick = null)
+                            Text(
+                                font.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontFamily = if (font == NoteFont.WenKai) vm.wenkaiPreview.collectAsState().value else null,
+                                modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        "用于笔记列表、标题和正文。霞鹜文楷已内置，离线可用（SIL OFL 1.1 授权）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            item {
+                Section("关于") {
+                    Line("版本", BuildConfig.VERSION_NAME)
+                    Text(
+                        "EdgeNotes 是基于开源项目 EdgeEver 的 Android 客户端，按 AGPL-3.0 授权发布。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { uri.openUri("https://github.com/tianma-if/edgeever") }) { Text("上游项目源码") }
+                }
+            }
+            item {
+                OutlinedButton(onClick = { confirmLogout = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("退出登录", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("退出登录？") },
+            text = {
+                Text(
+                    if (outbox.isEmpty()) "本机缓存的笔记会保留，下次登录同一账户时继续使用。"
+                    else "还有 ${outbox.size} 条修改未同步。它们会保留在本机，重新登录同一账户后再上传。",
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmLogout = false; vm.logout() }) { Text("退出") } },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Line(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.3f))
+        Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(0.7f))
+    }
+}
+
+@Composable
+private fun OutboxRow(item: OutboxEntity, onDiscard: () -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    val title = runCatching {
+        if (item.kind == OutboxEntity.KIND_CREATE) item.createPayload().title else item.updatePayload().title
+    }.getOrDefault("")
+    val status = when (item.status) {
+        OutboxEntity.STATUS_PENDING -> "等待上传"
+        OutboxEntity.STATUS_SYNCING -> "上传中"
+        OutboxEntity.STATUS_CONFLICT -> "冲突"
+        else -> "失败"
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text(displayTitle(title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(
+                "${if (item.kind == OutboxEntity.KIND_CREATE) "新建" else "修改"} · $status · 尝试 ${item.attemptCount} 次",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.outline,
+            )
+            item.lastError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = { confirm = true }, modifier = Modifier.align(Alignment.End)) { Text("放弃此修改") }
+        }
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("放弃这条修改？") },
+            text = { Text("本机上这次未同步的内容会被丢弃，笔记恢复为服务器上的版本。此操作无法撤销。") },
+            confirmButton = { TextButton(onClick = { confirm = false; onDiscard() }) { Text("放弃") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } },
+        )
+    }
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The server address is chosen by the user. Self-hosted instances on a LAN or NAS
+  often use plain http://, so cleartext is allowed; the login screen warns about it.
+  Only system CAs are trusted (no user-installed CAs).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,91 @@
+package com.nullptr.evernotes
+
+import android.content.Context
+import com.nullptr.evernotes.data.AuthRepository
+import com.nullptr.evernotes.data.NotesRepository
+import com.nullptr.evernotes.data.api.ApiClient
+import com.nullptr.evernotes.data.api.SessionFailureListener
+import com.nullptr.evernotes.data.db.AppDatabase
+import com.nullptr.evernotes.data.session.Session
+import com.nullptr.evernotes.data.session.SessionStore
+import com.nullptr.evernotes.data.sync.LocalStore
+import com.nullptr.evernotes.data.sync.OutboxStore
+import com.nullptr.evernotes.data.sync.SyncCoordinator
+import com.nullptr.evernotes.data.sync.SyncWorker
+import com.nullptr.evernotes.editor.ResourceCache
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+/** Manual dependency container, created once by [EdgeNotesApp]. */
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            chain.proceed(
+                chain.request().newBuilder()
+                    .header("User-Agent", "EdgeNotes/${BuildConfig.VERSION_NAME} (Android ${android.os.Build.VERSION.RELEASE})")
+                    .build(),
+            )
+        }
+        .build()
+
+    val db: AppDatabase = AppDatabase.create(appContext)
+    val sessions = SessionStore(appContext)
+    private val local = LocalStore(db)
+    private val outbox = OutboxStore(db)
+    val resourceCache = ResourceCache(appContext)
+    val uiPreferences = com.nullptr.evernotes.data.UiPreferences(appContext)
+    val noteFonts = com.nullptr.evernotes.ui.theme.NoteFonts(appContext)
+
+    /** Set when the server ended the session, so the UI can explain why it returned to login. */
+    private val _sessionEndedReason = MutableStateFlow<String?>(null)
+    val sessionEndedReason: StateFlow<String?> = _sessionEndedReason.asStateFlow()
+    fun consumeSessionEndedReason() { _sessionEndedReason.value = null }
+
+    private val failureListener = object : SessionFailureListener {
+        override fun onUnauthorized() = endSession("登录已失效，请重新登录。未同步的修改仍保存在本机。")
+        override fun onMfaRebindRequired() = endSession("需要在网页端重新绑定两步验证后再登录。")
+    }
+
+    private fun endSession(reason: String) {
+        if (sessions.session.value == null) return
+        sessions.clear()
+        _sessionEndedReason.value = reason
+    }
+
+    fun clientFor(session: Session) = ApiClient(session.baseUrl, session.token, http, failureListener)
+    private fun anonymousClient(baseUrl: String) = ApiClient(baseUrl, null, http)
+
+    val sync = SyncCoordinator(
+        sessions = sessions,
+        local = local,
+        outbox = outbox,
+        clientFor = ::clientFor,
+        appScope = appScope,
+        scheduleBackgroundRetry = { SyncWorker.schedule(appContext) },
+    )
+
+    val notes = NotesRepository(db, local, outbox, sync, ::clientFor)
+    val auth = AuthRepository(sessions, ::anonymousClient, ::clientFor)
+
+    suspend fun onStartup() {
+        outbox.resetStaleSyncing()
+    }
+
+    init {
+        // Load the chosen note font now and whenever the setting changes.
+        appScope.launch { noteFonts.selected.collect { runCatching { noteFonts.prepare() } } }
+    }
+}

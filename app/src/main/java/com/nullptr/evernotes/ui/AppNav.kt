@@ -1,0 +1,76 @@
+package com.nullptr.evernotes.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.nullptr.evernotes.AppContainer
+import com.nullptr.evernotes.ui.home.HomeScreen
+import com.nullptr.evernotes.ui.home.HomeViewModel
+import com.nullptr.evernotes.ui.login.LoginScreen
+import com.nullptr.evernotes.ui.login.LoginViewModel
+import com.nullptr.evernotes.ui.note.NoteScreen
+import com.nullptr.evernotes.ui.note.NoteViewModel
+import com.nullptr.evernotes.ui.settings.SettingsScreen
+import com.nullptr.evernotes.ui.settings.SettingsViewModel
+import kotlinx.serialization.Serializable
+
+@Serializable
+object LoginRoute
+
+@Serializable
+object HomeRoute
+
+@Serializable
+data class NoteRoute(val id: String, val edit: Boolean)
+
+@Serializable
+object SettingsRoute
+
+@Composable
+fun AppNav(container: AppContainer, nav: NavHostController = rememberNavController()) {
+    val session by container.sessions.session.collectAsState()
+    val signedIn = session != null
+
+    // Session changes (login, logout, expiry) reset the back stack.
+    var shownSignedIn by remember { mutableStateOf(signedIn) }
+    LaunchedEffect(signedIn) {
+        if (signedIn == shownSignedIn) return@LaunchedEffect
+        shownSignedIn = signedIn
+        val target: Any = if (signedIn) HomeRoute else LoginRoute
+        nav.navigate(target) { popUpTo(nav.graph.id) { inclusive = true } }
+    }
+
+    NavHost(navController = nav, startDestination = if (signedIn) HomeRoute else LoginRoute) {
+        composable<LoginRoute> {
+            LoginScreen(viewModel { LoginViewModel(container) })
+        }
+        composable<HomeRoute> {
+            HomeScreen(
+                vm = viewModel { HomeViewModel(container) },
+                onOpenNote = { id, edit -> nav.navigate(NoteRoute(id, edit)) },
+                onOpenSettings = { nav.navigate(SettingsRoute) },
+            )
+        }
+        composable<NoteRoute> { entry ->
+            val route = entry.toRoute<NoteRoute>()
+            NoteScreen(
+                vm = viewModel { NoteViewModel(container, route.id, route.edit) },
+                container = container,
+                onBack = { nav.popBackStack() },
+            )
+        }
+        composable<SettingsRoute> {
+            SettingsScreen(viewModel { SettingsViewModel(container) }, onBack = { nav.popBackStack() })
+        }
+    }
+}

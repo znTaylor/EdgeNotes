@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 108dp adaptive icon foreground: a note page with a folded corner and text lines. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,30h26l12,12v34a4,4 0,0 1,-4 4H36a4,4 0,0 1,-4 -4V34a4,4 0,0 1,4 -4z" />
+    <path
+        android:fillColor="#B9F0D6"
+        android:pathData="M62,30v8a4,4 0,0 0,4 4h8z" />
+    <path
+        android:fillColor="#1A9E63"
+        android:pathData="M40,50h28v4H40zM40,59h28v4H40zM40,68h18v4H40z" />
+</vector>

@@ -1,23 +1,51 @@
 package com.nullptr.evernotes.editor
 
 import android.content.Context
+import android.util.Base64
 import android.util.Log
 import android.webkit.WebResourceResponse
 import com.nullptr.evernotes.data.api.ApiClient
+import com.nullptr.evernotes.data.sync.LocalWebResource
+import com.nullptr.evernotes.data.sync.PendingResourceStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
+import java.net.URLDecoder
 import java.security.MessageDigest
+import java.util.UUID
 
 /**
- * Loads images referenced by notes for the editor WebView.
+ * Loads images referenced by notes for the editor WebView and resolves files for preview/sharing.
  * Instance resources (`/api/v1/resources/<id>/blob`) need the session token and are
- * immutable, so they are cached on disk. Other remote images are fetched without credentials.
+ * immutable, so they are cached on disk. Local pending resources (`local-<uuid>`) are served
+ * straight from `filesDir/pending_resources` while offline.
  */
 class ResourceCache(context: Context) {
-    private val dir = File(context.cacheDir, "resources").apply { mkdirs() }
+    private val appContext = context.applicationContext
+    private val dir = File(appContext.cacheDir, "resources").apply { mkdirs() }
+    val sharedDir = File(appContext.cacheDir, "shared_resources").apply { mkdirs() }
+    val cameraDir = File(appContext.cacheDir, "camera").apply { mkdirs() }
+    val stagingDir = File(appContext.cacheDir, "upload_staging").apply { mkdirs() }
+
+    /** Resolves local pending resources first, falling back to remote/cached loading. */
+    fun loadForWebView(
+        client: ApiClient,
+        http: OkHttpClient,
+        pendingResources: PendingResourceStore,
+        scope: String,
+        source: String,
+    ): WebResourceResponse? {
+        return when (val local = pendingResources.resolveLocalForWebViewBlocking(scope, source)) {
+            is LocalWebResource.FileHit -> WebResourceResponse(local.mimeType, null, local.file.inputStream())
+            is LocalWebResource.RedirectToRemote -> load(client, http, local.remoteUrl)
+            null -> load(client, http, source)
+        }
+    }
 
     /** Runs on a WebView IO thread; blocking network is expected here. */
     fun load(client: ApiClient, http: OkHttpClient, source: String): WebResourceResponse? {
@@ -29,7 +57,7 @@ class ResourceCache(context: Context) {
         val mimeFile = File(dir, "$key.mime")
 
         if (cacheable && file.isFile) {
-            val mime = mimeFile.takeIf { it.isFile }?.readText() ?: sniff(file.inputStream().use { it.readNBytes(32) })
+            val mime = mimeFile.takeIf { it.isFile }?.readText() ?: sniff(file.inputStream().use { it.readNBytes(256) })
             return WebResourceResponse(mime, null, file.inputStream())
         }
         return try {
@@ -52,8 +80,148 @@ class ResourceCache(context: Context) {
         }
     }
 
+    fun putCachedFromFile(client: ApiClient, relativeOrAbsolutePath: String, sourceFile: File, mimeType: String) {
+        if (!sourceFile.isFile || sourceFile.length() !in 1L..MAX_INLINE_CACHE_BYTES) return
+        val url = resolve(client, relativeOrAbsolutePath) ?: return
+        if (!client.isSameOrigin(url) || !url.encodedPath.startsWith("/api/")) return
+        val key = sha256(url.toString())
+        val file = File(dir, key)
+        val mimeFile = File(dir, "$key.mime")
+        val tmp = File(dir, "$key.tmp.${UUID.randomUUID()}")
+        try {
+            dir.mkdirs()
+            sourceFile.copyTo(tmp, overwrite = true)
+            if (file.exists()) file.delete()
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
+            mimeFile.writeText(mimeType)
+        } catch (_: Throwable) {
+            tmp.delete()
+        }
+    }
+
+    suspend fun resolveToFile(
+        client: ApiClient,
+        pendingResources: PendingResourceStore,
+        scope: String,
+        source: String,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): Pair<File, String> = withContext(Dispatchers.IO) {
+        val trimmed = source.trim()
+        if (trimmed.startsWith("data:")) {
+            return@withContext decodeDataUriToFile(trimmed)
+        }
+
+        PendingResourceStore.extractLocalId(trimmed)?.let { localId ->
+            val row = pendingResources.get(scope, localId)
+                ?: throw IOException("本地附件不存在，可能已被删除")
+            val remote = row.remoteUrl?.takeIf { it.isNotBlank() }
+            if (remote != null) {
+                return@withContext resolveToFile(client, pendingResources, scope, remote, onProgress)
+            }
+            val localFile = pendingResources.fileFor(row)
+            if (!localFile.isFile) throw IOException("本地附件文件已丢失")
+            return@withContext localFile to row.mimeType
+        }
+
+        val url = resolve(client, trimmed) ?: throw IOException("无效的资源地址")
+        val sameOrigin = client.isSameOrigin(url)
+        val cacheable = sameOrigin && url.encodedPath.startsWith("/api/")
+        val key = sha256(url.toString())
+        val cachedFile = File(dir, key)
+        val mimeFile = File(dir, "$key.mime")
+        if (cacheable && cachedFile.isFile && cachedFile.length() > 0L) {
+            val mime = mimeFile.takeIf { it.isFile }?.readText()
+                ?: sniff(cachedFile.inputStream().use { it.readNBytes(256) })
+            return@withContext cachedFile to mime
+        }
+
+        sharedDir.mkdirs()
+        val dlDest = File(sharedDir, "dl-$key")
+        val downloaded = client.downloadResourceToFile(url, dlDest, onProgress)
+        val resolvedMime = if (downloaded.mimeType == "application/octet-stream") {
+            sniff(downloaded.file.inputStream().use { it.readNBytes(256) })
+        } else {
+            downloaded.mimeType
+        }
+
+        if (cacheable && downloaded.byteSize <= MAX_DOWNLOAD_DISK_CACHE_BYTES) {
+            dir.mkdirs()
+            val tmp = File(dir, "$key.tmp.${UUID.randomUUID()}")
+            try {
+                downloaded.file.copyTo(tmp, overwrite = true)
+                if (cachedFile.exists()) cachedFile.delete()
+                if (!tmp.renameTo(cachedFile)) {
+                    tmp.copyTo(cachedFile, overwrite = true)
+                    tmp.delete()
+                }
+                mimeFile.writeText(resolvedMime)
+                downloaded.file.delete()
+                return@withContext cachedFile to resolvedMime
+            } catch (_: Throwable) {
+                tmp.delete()
+            }
+        }
+        downloaded.file to resolvedMime
+    }
+
+    fun prepareShareableFile(
+        sourceFile: File,
+        resourceId: String,
+        filename: String,
+        mimeType: String,
+    ): File {
+        val safeDirName = ResourceDocumentCodec.sanitizeFilename(resourceId).ifEmpty { "res" }
+        val targetDir = File(sharedDir, safeDirName).apply { mkdirs() }
+        val cleanName = ResourceDocumentCodec.ensureExtension(
+            ResourceDocumentCodec.sanitizeFilename(filename).ifEmpty { safeDirName },
+            mimeType,
+        )
+        val dest = File(targetDir, cleanName)
+        sourceFile.copyTo(dest, overwrite = true)
+        return dest
+    }
+
+    fun createCameraPhotoFile(): File {
+        cameraDir.mkdirs()
+        val cutoff = System.currentTimeMillis() - 60L * 60L * 1000L
+        cameraDir.listFiles()?.forEach { file ->
+            if (file.isFile && file.lastModified() < cutoff) file.delete()
+        }
+        return File(cameraDir, "photo-${System.currentTimeMillis()}.jpg")
+    }
+
     fun clear() {
-        dir.listFiles()?.forEach { it.delete() }
+        dir.listFiles()?.forEach { it.deleteRecursively() }
+        sharedDir.listFiles()?.forEach { it.deleteRecursively() }
+        cameraDir.listFiles()?.forEach { it.deleteRecursively() }
+        stagingDir.listFiles()?.forEach { it.deleteRecursively() }
+    }
+
+    private fun decodeDataUriToFile(dataUri: String): Pair<File, String> {
+        val comma = dataUri.indexOf(',')
+        if (comma < 0) throw IOException("无效的 data URI")
+        val meta = dataUri.substring(5, comma)
+        val payload = dataUri.substring(comma + 1)
+        val mime = meta.substringBefore(';').trim().lowercase().ifEmpty { "image/png" }
+        val bytes = if (meta.contains(";base64", ignoreCase = true)) {
+            Base64.decode(payload, Base64.DEFAULT)
+        } else {
+            URLDecoder.decode(payload, "UTF-8").toByteArray(Charsets.UTF_8)
+        }
+        sharedDir.mkdirs()
+        val ext = when {
+            mime.contains("svg") -> ".svg"
+            mime.contains("png") -> ".png"
+            mime.contains("webp") -> ".webp"
+            mime.contains("gif") -> ".gif"
+            else -> ".jpg"
+        }
+        val dest = File(sharedDir, "data-${sha256(dataUri).take(16)}$ext")
+        dest.writeBytes(bytes)
+        return dest to mime
     }
 
     private fun resolve(client: ApiClient, source: String): HttpUrl? {
@@ -73,6 +241,7 @@ class ResourceCache(context: Context) {
         val head = String(bytes.copyOf(minOf(bytes.size, 256))).trimStart().lowercase()
         return when {
             head.startsWith("<svg") || (head.startsWith("<?xml") && head.contains("<svg")) -> "image/svg+xml"
+            head.startsWith("%pdf-") -> "application/pdf"
             starts(0x89, 0x50, 0x4E, 0x47) -> "image/png"
             starts(0xFF, 0xD8, 0xFF) -> "image/jpeg"
             starts(0x47, 0x49, 0x46, 0x38) -> "image/gif"
@@ -80,5 +249,10 @@ class ResourceCache(context: Context) {
                 String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
             else -> "application/octet-stream"
         }
+    }
+
+    companion object {
+        private const val MAX_INLINE_CACHE_BYTES = 20L * 1024 * 1024
+        private const val MAX_DOWNLOAD_DISK_CACHE_BYTES = 50L * 1024 * 1024
     }
 }

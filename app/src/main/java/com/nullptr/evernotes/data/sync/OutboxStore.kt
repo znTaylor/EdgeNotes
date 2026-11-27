@@ -126,6 +126,7 @@ class OutboxStore(private val db: AppDatabase) {
         )
     }
 
+    suspend fun get(scope: String, id: String): OutboxEntity? = dao.get(scope, id)
     suspend fun flushable(scope: String) = dao.flushable(scope, System.currentTimeMillis())
     suspend fun markSyncing(scope: String, item: OutboxEntity) =
         dao.markSyncing(scope, item.id, item.version, System.currentTimeMillis()) > 0
@@ -136,6 +137,117 @@ class OutboxStore(private val db: AppDatabase) {
     suspend fun discard(scope: String, id: String) = dao.delete(scope, id)
     suspend fun hasPending(scope: String, memoId: String) = dao.hasPending(scope, memoId)
     fun observe(scope: String) = dao.observeAll(scope)
+
+    /**
+     * Converts a `local:` create item into an active `syncing` update item after the server memo
+     * is materialized so pending resources can be uploaded and then patched onto the memo.
+     */
+    suspend fun promoteCreateAfterMaterialize(
+        scope: String,
+        item: OutboxEntity,
+        serverMemo: MemoDetail,
+    ): OutboxEntity? = db.withTransaction {
+        val row = dao.get(scope, item.id) ?: return@withTransaction null
+        val create = row.createPayload()
+        val update = MemoUpdatePayload(
+            memoId = serverMemo.id,
+            expectedRevision = serverMemo.revision,
+            expectedContentHash = serverMemo.contentHash,
+            title = create.title,
+            contentMarkdown = create.contentMarkdown,
+            contentJson = create.contentJson,
+            notebookId = create.notebookId,
+            tags = create.tags,
+        )
+        val now = System.currentTimeMillis()
+        val promoted = OutboxEntity(
+            scope = scope,
+            id = OutboxEntity.updateId(serverMemo.id),
+            kind = KIND_UPDATE,
+            memoId = serverMemo.id,
+            status = OutboxEntity.STATUS_SYNCING,
+            payloadJson = EdgeJson.encodeToString(MemoUpdatePayload.serializer(), update),
+            attemptCount = 0,
+            lastError = null,
+            nextAttemptAt = null,
+            createdAt = row.createdAt,
+            updatedAt = now,
+            version = 1,
+        )
+        dao.delete(scope, item.id)
+        dao.upsert(promoted)
+        promoted
+    }
+
+    /**
+     * Used when online resource insertion materializes a `local:` memo before syncing.
+     * Drops empty creates or converts non-empty creates into pending updates.
+     */
+    suspend fun convertCreateAfterExternalMaterialize(
+        scope: String,
+        localMemoId: String,
+        serverMemo: MemoDetail,
+    ) = db.withTransaction {
+        val createId = OutboxEntity.createId(localMemoId)
+        val row = dao.get(scope, createId) ?: return@withTransaction
+        val create = row.createPayload()
+        dao.delete(scope, createId)
+        val hasContent = create.title.isNotBlank() ||
+            create.contentMarkdown.isNotBlank() ||
+            !create.contentJson.isNullOrBlank()
+        if (!hasContent) return@withTransaction
+        val now = System.currentTimeMillis()
+        val update = MemoUpdatePayload(
+            memoId = serverMemo.id,
+            expectedRevision = serverMemo.revision,
+            expectedContentHash = serverMemo.contentHash,
+            title = create.title,
+            contentMarkdown = create.contentMarkdown,
+            contentJson = create.contentJson,
+            notebookId = create.notebookId,
+            tags = create.tags,
+        )
+        dao.upsert(
+            OutboxEntity(
+                scope = scope,
+                id = OutboxEntity.updateId(serverMemo.id),
+                kind = KIND_UPDATE,
+                memoId = serverMemo.id,
+                status = STATUS_PENDING,
+                payloadJson = EdgeJson.encodeToString(MemoUpdatePayload.serializer(), update),
+                attemptCount = 0,
+                lastError = null,
+                nextAttemptAt = null,
+                createdAt = row.createdAt,
+                updatedAt = now,
+                version = 1,
+            ),
+        )
+    }
+
+    suspend fun rewritePendingUrls(scope: String, memoId: String, replacements: Map<String, String>) {
+        if (replacements.isEmpty()) return
+        db.withTransaction {
+            dao.get(scope, OutboxEntity.createId(memoId))?.let { row ->
+                val p = row.createPayload()
+                val newMd = PendingResourceStore.rewriteUrls(p.contentMarkdown, replacements)
+                val newJson = p.contentJson?.let { PendingResourceStore.rewriteUrls(it, replacements) }
+                if (newMd != p.contentMarkdown || newJson != p.contentJson) {
+                    val updated = p.copy(contentMarkdown = newMd, contentJson = newJson)
+                    dao.upsert(row.copy(payloadJson = EdgeJson.encodeToString(MemoCreatePayload.serializer(), updated)))
+                }
+            }
+            dao.get(scope, OutboxEntity.updateId(memoId))?.let { row ->
+                val p = row.updatePayload()
+                val newMd = PendingResourceStore.rewriteUrls(p.contentMarkdown, replacements)
+                val newJson = p.contentJson?.let { PendingResourceStore.rewriteUrls(it, replacements) }
+                if (newMd != p.contentMarkdown || newJson != p.contentJson) {
+                    val updated = p.copy(contentMarkdown = newMd, contentJson = newJson)
+                    dao.upsert(row.copy(payloadJson = EdgeJson.encodeToString(MemoUpdatePayload.serializer(), updated)))
+                }
+            }
+        }
+    }
 
     suspend fun markFailed(scope: String, item: OutboxEntity, status: String, error: String, retry: Boolean) {
         val attempts = item.attemptCount + 1

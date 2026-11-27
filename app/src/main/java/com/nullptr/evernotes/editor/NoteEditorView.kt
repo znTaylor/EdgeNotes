@@ -26,6 +26,7 @@ import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.SequenceInputStream
 import java.net.URLEncoder
+import java.util.UUID
 import kotlin.coroutines.resume
 
 /**
@@ -51,7 +52,8 @@ class NoteEditorView(
         fun onChange(markdown: String, json: String) {}
         fun onDoubleTap() {}
         fun onPickImage() {}
-        fun onImagePreview(source: String) {}
+        fun onImagePreview(source: String, alt: String) {}
+        fun onResourcePress(targetJson: String) {}
         fun onError(message: String) {}
     }
 
@@ -116,7 +118,8 @@ class NoteEditorView(
             "loadResource" -> resolveResource(str("requestId"), str("source"))
             "doubleTap" -> listener?.onDoubleTap()
             "pickImage" -> listener?.onPickImage()
-            "imagePreview" -> listener?.onImagePreview(str("source"))
+            "imagePreview" -> listener?.onImagePreview(str("source"), str("alt"))
+            "resourcePress" -> listener?.onResourcePress(str("targetJson"))
             "error" -> {
                 Log.w(TAG, "editor error: ${str("message")}")
                 listener?.onError(str("message"))
@@ -156,6 +159,67 @@ class NoteEditorView(
     }
 
     fun focusEnd() = evaluateJavascript("window.EdgeEverEditor&&window.EdgeEverEditor.focusEnd&&window.EdgeEverEditor.focusEnd();", null)
+
+    /** Inserts an image node at the current cursor via TipTap's `completeImageUpload`. */
+    suspend fun insertImage(src: String, alt: String): Boolean = suspendCancellableCoroutine { cont ->
+        if (!isReady) {
+            cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        val uploadIdB64 = Base64.encodeToString("up-${UUID.randomUUID()}".toByteArray(), Base64.NO_WRAP)
+        val srcB64 = Base64.encodeToString(src.toByteArray(), Base64.NO_WRAP)
+        val altB64 = Base64.encodeToString(alt.toByteArray(), Base64.NO_WRAP)
+        val js = """
+            (function(){
+              function dec(b64){
+                var bin = atob(b64);
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                return new TextDecoder('utf-8').decode(bytes);
+              }
+              try {
+                if (!window.EdgeEverEditor || typeof window.EdgeEverEditor.completeImageUpload !== 'function') return false;
+                window.EdgeEverEditor.completeImageUpload(dec('$uploadIdB64'), dec('$srcB64'), dec('$altB64'));
+                return true;
+              } catch (e) {
+                window.webkit.messageHandlers.edgeever.postMessage({ type: 'error', message: String(e) });
+                return false;
+              }
+            })();
+        """.trimIndent()
+        evaluateJavascript(js) { value ->
+            val ok = runCatching { EdgeJson.parseToJsonElement(value).jsonPrimitive.contentOrNull == "true" }.getOrDefault(false)
+            if (cont.isActive) cont.resume(ok)
+        }
+    }
+
+    /** Groups adjacent uploaded images into a native image gallery when multiple images are inserted. */
+    suspend fun groupImages(sources: List<String>): Boolean = suspendCancellableCoroutine { cont ->
+        if (!isReady || sources.isEmpty()) {
+            cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        val arrayJson = kotlinx.serialization.json.JsonArray(sources.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString()
+        val b64 = Base64.encodeToString(arrayJson.toByteArray(), Base64.NO_WRAP)
+        val js = """
+            (function(){
+              try {
+                if (!window.EdgeEverEditor || typeof window.EdgeEverEditor.groupImages !== 'function') return false;
+                var bin = atob('$b64');
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                var list = JSON.parse(new TextDecoder('utf-8').decode(bytes));
+                return window.EdgeEverEditor.groupImages(list) === true;
+              } catch (e) {
+                return false;
+              }
+            })();
+        """.trimIndent()
+        evaluateJavascript(js) { value ->
+            val ok = runCatching { EdgeJson.parseToJsonElement(value).jsonPrimitive.contentOrNull == "true" }.getOrDefault(false)
+            if (cont.isActive) cont.resume(ok)
+        }
+    }
 
     /**
      * Switches the note text font. Only the document text changes; code keeps its monospace
@@ -246,8 +310,23 @@ class NoteEditorView(
         }
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            // The editor page never navigates; links in notes open in the browser.
+            // The editor page never navigates; protected resources open via native action sheet,
+            // and external links open in the browser.
             val uri = request.url
+            val uriStr = uri.toString()
+            val rid = ResourceDocumentCodec.extractResourceId(uriStr)
+            if (rid != null) {
+                val payload = JsonObject(
+                    mapOf(
+                        "kind" to kotlinx.serialization.json.JsonPrimitive("attachment"),
+                        "href" to kotlinx.serialization.json.JsonPrimitive("/api/v1/resources/$rid/blob"),
+                        "filename" to kotlinx.serialization.json.JsonPrimitive(rid),
+                        "resourceId" to kotlinx.serialization.json.JsonPrimitive(rid),
+                    ),
+                ).toString()
+                listener?.onResourcePress(payload)
+                return true
+            }
             if (uri.scheme == "http" || uri.scheme == "https" || uri.scheme == "mailto") {
                 runCatching {
                     context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

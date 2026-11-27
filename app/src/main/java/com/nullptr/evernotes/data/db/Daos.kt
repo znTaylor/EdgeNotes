@@ -157,3 +157,69 @@ interface OutboxDao {
     @Query("SELECT EXISTS(SELECT 1 FROM outbox WHERE scope = :scope AND memo_id = :memoId)")
     suspend fun hasPending(scope: String, memoId: String): Boolean
 }
+
+@Dao
+interface PendingResourceDao {
+    @Query("SELECT * FROM pending_resources WHERE scope = :scope AND id = :id")
+    suspend fun get(scope: String, id: String): PendingResourceEntity?
+
+    @Query("SELECT * FROM pending_resources WHERE scope = :scope AND memo_id = :memoId ORDER BY created_at ASC")
+    suspend fun getForMemo(scope: String, memoId: String): List<PendingResourceEntity>
+
+    @Query("SELECT * FROM pending_resources WHERE scope = :scope AND status = 'uploaded' AND remote_url IS NOT NULL")
+    suspend fun getUploaded(scope: String): List<PendingResourceEntity>
+
+    @Upsert
+    suspend fun upsert(entity: PendingResourceEntity)
+
+    @Query("UPDATE pending_resources SET memo_id = :newMemoId, updated_at = :now WHERE scope = :scope AND memo_id = :oldMemoId")
+    suspend fun reassignMemo(scope: String, oldMemoId: String, newMemoId: String, now: Long)
+
+    @Query("UPDATE pending_resources SET status = 'uploading', updated_at = :now WHERE scope = :scope AND id = :id")
+    suspend fun markUploading(scope: String, id: String, now: Long)
+
+    @Query(
+        "UPDATE pending_resources SET status = 'uploaded', remote_resource_id = :remoteResourceId, " +
+            "remote_url = :remoteUrl, last_error = NULL, next_attempt_at = NULL, updated_at = :now " +
+            "WHERE scope = :scope AND id = :id",
+    )
+    suspend fun markUploaded(
+        scope: String,
+        id: String,
+        remoteResourceId: String,
+        remoteUrl: String,
+        now: Long,
+    )
+
+    @Query(
+        "UPDATE pending_resources SET status = :status, attempt_count = :attempts, last_error = :error, " +
+            "next_attempt_at = :nextAttemptAt, updated_at = :now WHERE scope = :scope AND id = :id",
+    )
+    suspend fun markFailed(
+        scope: String,
+        id: String,
+        status: String,
+        attempts: Int,
+        error: String?,
+        nextAttemptAt: Long?,
+        now: Long,
+    )
+
+    @Query("UPDATE pending_resources SET filename = :filename, updated_at = :now WHERE scope = :scope AND id = :id")
+    suspend fun updateFilename(scope: String, id: String, filename: String, now: Long)
+
+    @Query("UPDATE pending_resources SET status = 'pending', next_attempt_at = NULL WHERE scope = :scope AND status = 'error'")
+    suspend fun armImmediateRetry(scope: String)
+
+    @Query("UPDATE pending_resources SET status = 'pending' WHERE status = 'uploading'")
+    suspend fun resetStaleUploading()
+
+    @Query("DELETE FROM pending_resources WHERE scope = :scope AND id = :id")
+    suspend fun delete(scope: String, id: String)
+
+    @Query("DELETE FROM pending_resources WHERE scope = :scope AND memo_id = :memoId")
+    suspend fun deleteForMemo(scope: String, memoId: String)
+
+    @Query("SELECT COUNT(*) FROM pending_resources WHERE scope = :scope AND status != 'uploaded'")
+    fun observePendingCount(scope: String): Flow<Int>
+}

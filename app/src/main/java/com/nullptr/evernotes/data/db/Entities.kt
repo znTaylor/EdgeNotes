@@ -111,3 +111,45 @@ data class OutboxEntity(
         fun updateId(memoId: String) = "$KIND_UPDATE:$memoId"
     }
 }
+
+/**
+ * Local images and attachments staged offline before reaching `/api/v1/memos/:id/resource-uploads`.
+ * Files live under `filesDir/pending_resources/` until the owning memo syncs cleanly.
+ */
+@Entity(
+    tableName = "pending_resources",
+    primaryKeys = ["scope", "id"],
+    indices = [
+        Index(value = ["scope", "memo_id"]),
+        Index(value = ["scope", "status"]),
+    ],
+)
+data class PendingResourceEntity(
+    val scope: String,
+    val id: String,
+    @ColumnInfo(name = "memo_id") val memoId: String,
+    @ColumnInfo(name = "placeholder_url") val placeholderUrl: String,
+    @ColumnInfo(name = "local_path") val localPath: String,
+    val filename: String,
+    @ColumnInfo(name = "mime_type") val mimeType: String,
+    @ColumnInfo(name = "byte_size") val byteSize: Long,
+    val kind: String,
+    val status: String,
+    @ColumnInfo(name = "remote_resource_id") val remoteResourceId: String? = null,
+    @ColumnInfo(name = "remote_url") val remoteUrl: String? = null,
+    @ColumnInfo(name = "attempt_count") val attemptCount: Int = 0,
+    @ColumnInfo(name = "last_error") val lastError: String? = null,
+    @ColumnInfo(name = "next_attempt_at") val nextAttemptAt: Long? = null,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+) {
+    companion object {
+        const val STATUS_PENDING = "pending"
+        const val STATUS_UPLOADING = "uploading"
+        const val STATUS_UPLOADED = "uploaded"
+        const val STATUS_ERROR = "error"
+
+        const val KIND_IMAGE = "image"
+        const val KIND_ATTACHMENT = "attachment"
+    }
+}

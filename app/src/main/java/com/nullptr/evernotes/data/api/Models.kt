@@ -186,3 +186,57 @@ data class UpdateMemoBody(
     val contentJson: JsonElement? = null,
     val tags: List<String>? = null,
 )
+
+// Resources & chunked upload
+
+@Serializable
+data class Resource(
+    val id: String,
+    val memoId: String,
+    val originalMemoId: String? = null,
+    val kind: String = "attachment",
+    val mimeType: String? = null,
+    val filename: String? = null,
+    val byteSize: Long = 0,
+    val sha256: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val createdAt: String = "",
+    val updatedAt: String = "",
+    val url: String = "",
+)
+
+@Serializable
+data class ResourceResponse(val resource: Resource)
+
+@Serializable
+data class ResourceUploadSession(
+    val id: String,
+    val resourceId: String = "",
+    val partSize: Long,
+    val partCount: Int,
+    val byteSize: Long = 0,
+    val expiresAt: String = "",
+)
+
+@Serializable
+data class ResourceUploadResponse(val upload: ResourceUploadSession)
+
+@Serializable
+data class ResourceUploadPart(
+    val partNumber: Int,
+    val byteSize: Long,
+)
+
+@Serializable
+data class ResourceUploadPartResponse(val part: ResourceUploadPart)
+
+@Serializable
+data class StartResourceUploadBody(
+    val filename: String,
+    val mimeType: String,
+    val byteSize: Long,
+)
+
+@Serializable
+data class RenameResourceBody(val filename: String)

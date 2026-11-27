@@ -3,14 +3,19 @@ package com.nullptr.evernotes.data.sync
 import android.util.Log
 import com.nullptr.evernotes.data.api.ApiClient
 import com.nullptr.evernotes.data.api.ApiException
+import com.nullptr.evernotes.data.api.CreateMemoBody
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.session.SessionStore
+import com.nullptr.evernotes.editor.ResourceCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -24,6 +29,12 @@ data class SyncState(
     val lastError: String? = null,
 )
 
+data class ResourceRewriteEvent(
+    val scope: String,
+    val memoId: String,
+    val replacements: Map<String, String>,
+)
+
 /**
  * Runs push (outbox) then pull (changes) for the signed-in account, one run at a time.
  * UI code calls [requestSync] after local edits and [syncNow] for pull-to-refresh.
@@ -32,6 +43,8 @@ class SyncCoordinator(
     private val sessions: SessionStore,
     private val local: LocalStore,
     private val outbox: OutboxStore,
+    private val pendingResources: PendingResourceStore,
+    private val resourceCache: ResourceCache,
     private val clientFor: (Session) -> ApiClient,
     private val appScope: CoroutineScope,
     private val scheduleBackgroundRetry: () -> Unit,
@@ -39,6 +52,10 @@ class SyncCoordinator(
     private val mutex = Mutex()
     private val _state = MutableStateFlow(SyncState())
     val state: StateFlow<SyncState> = _state.asStateFlow()
+
+    private val _resourceRewrites = MutableSharedFlow<ResourceRewriteEvent>(extraBufferCapacity = 16)
+    val resourceRewrites: SharedFlow<ResourceRewriteEvent> = _resourceRewrites.asSharedFlow()
+
     private var debounced: Job? = null
 
     /** Coalesces bursts of edits into one sync shortly after the last one. */
@@ -50,6 +67,40 @@ class SyncCoordinator(
         }
     }
 
+    /**
+     * Ensures a `local:` memo has a real server memo id before uploading an image/attachment online.
+     * Serialized with [mutex] so it can never race [OutboxFlusher] into creating duplicate memos.
+     */
+    suspend fun materializeMemo(memoId: String): String = mutex.withLock {
+        if (!memoId.startsWith("local:")) return@withLock memoId
+        val session = sessions.session.value ?: throw IOException("未登录")
+        val scope = session.scope
+        local.remoteIdFor(scope, memoId)?.let { return@withLock it }
+
+        val memo = local.getMemo(scope, memoId) ?: throw IllegalStateException("本地笔记不存在")
+        val cleanMd = PendingResourceStore.stripLocalPlaceholdersFromMarkdown(memo.contentMarkdown)
+        val created = clientFor(session).createMemo(
+            CreateMemoBody(
+                notebookId = memo.notebookId,
+                title = memo.title,
+                contentMarkdown = cleanMd,
+                contentJson = null,
+                tags = memo.tags,
+                createdAt = memo.createdAt,
+            ),
+        )
+        val merged = memo.copy(
+            id = created.id,
+            revision = created.revision,
+            contentHash = created.contentHash,
+            createdAt = created.createdAt,
+        )
+        local.replaceLocalMemoId(scope, memoId, merged)
+        pendingResources.reassignMemo(scope, memoId, created.id)
+        outbox.convertCreateAfterExternalMaterialize(scope, memoId, created)
+        created.id
+    }
+
     /** Returns true when both push and pull completed without errors. */
     suspend fun syncNow(force: Boolean = false): Boolean = mutex.withLock {
         val session = sessions.session.value ?: return@withLock false
@@ -57,7 +108,16 @@ class SyncCoordinator(
         val client = clientFor(session)
         _state.update { it.copy(running = true, lastError = null) }
         try {
-            val flusher = OutboxFlusher(outbox, local, client)
+            val flusher = OutboxFlusher(
+                outbox = outbox,
+                local = local,
+                client = client,
+                pendingResources = pendingResources,
+                resourceCache = resourceCache,
+                onResourcesRewritten = { memoId, replacements ->
+                    _resourceRewrites.tryEmit(ResourceRewriteEvent(scope, memoId, replacements))
+                },
+            )
             val pushed = flusher.flush(scope, force)
             SyncEngine(local, client).pull(scope) { progress ->
                 _state.update { it.copy(progress = progress) }

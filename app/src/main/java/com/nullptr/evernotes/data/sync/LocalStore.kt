@@ -90,6 +90,20 @@ class LocalStore(private val db: AppDatabase) {
         db.idMappings().insert(IdMappingEntity(scope, temporaryId, memo.id, EdgeTime.now()))
     }
 
+    suspend fun rewriteMemoResourceUrls(scope: String, memoId: String, replacements: Map<String, String>) {
+        if (replacements.isEmpty()) return
+        db.withTransaction {
+            val memo = resolveMemo(scope, memoId) ?: return@withTransaction
+            val newMd = PendingResourceStore.rewriteUrls(memo.contentMarkdown, replacements)
+            val rawJson = EdgeJson.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), memo.contentJson)
+            val newJsonStr = PendingResourceStore.rewriteUrls(rawJson, replacements)
+            val newJson = runCatching { EdgeJson.parseToJsonElement(newJsonStr) }.getOrNull() ?: memo.contentJson
+            if (newMd != memo.contentMarkdown || newJsonStr != rawJson) {
+                memos.upsert(memo.copy(contentMarkdown = newMd, contentJson = newJson).toEntity(scope))
+            }
+        }
+    }
+
     suspend fun deleteMemo(scope: String, id: String) = memos.delete(scope, id)
 
     companion object {

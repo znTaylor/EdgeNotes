@@ -1,16 +1,23 @@
 package com.nullptr.evernotes.ui.note
 
+import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nullptr.evernotes.AppContainer
+import com.nullptr.evernotes.data.NotesRepository
 import com.nullptr.evernotes.data.api.EdgeJson
 import com.nullptr.evernotes.data.api.MemoDetail
+import com.nullptr.evernotes.data.sync.PendingResourceStore
 import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.editor.EditorContentSource
 import com.nullptr.evernotes.editor.EditorContentSource.Mode
+import com.nullptr.evernotes.editor.ImageCompressor
+import com.nullptr.evernotes.editor.ResourceDocumentCodec
+import com.nullptr.evernotes.editor.ResourceTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -29,6 +36,8 @@ import kotlinx.coroutines.sync.withLock
 
 /** What the editor WebView should show. [seq] changes whenever the content must be re-pushed. */
 data class EditorRequest(val mode: Mode, val decision: EditorContentSource.Decision, val seq: Int)
+
+data class UploadProgress(val label: String, val fraction: Float? = null)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NoteViewModel(
@@ -50,6 +59,8 @@ class NoteViewModel(
         private set
     var readOnlyReason by mutableStateOf<String?>(null)
         private set
+    var uploadProgress by mutableStateOf<UploadProgress?>(null)
+        private set
 
     private val _request = MutableStateFlow<EditorRequest?>(null)
     val request: StateFlow<EditorRequest?> = _request.asStateFlow()
@@ -60,6 +71,7 @@ class NoteViewModel(
     // Last values written to storage, to skip no-op saves.
     private var savedTitle = ""
     private var savedMarkdown = ""
+    private var savedJson: String? = null
     private var pendingMarkdown: String? = null
     private var pendingJson: String? = null
     private var bodyDirty = false
@@ -82,6 +94,15 @@ class NoteViewModel(
                     onMemoLoaded(row)
                 }
         }
+        viewModelScope.launch {
+            container.sync.resourceRewrites.collect { event ->
+                if (event.scope != scope || event.memoId != memoId.value) return@collect
+                savedMarkdown = PendingResourceStore.rewriteUrls(savedMarkdown, event.replacements)
+                savedJson = savedJson?.let { PendingResourceStore.rewriteUrls(it, event.replacements) }
+                pendingMarkdown = pendingMarkdown?.let { PendingResourceStore.rewriteUrls(it, event.replacements) }
+                pendingJson = pendingJson?.let { PendingResourceStore.rewriteUrls(it, event.replacements) }
+            }
+        }
     }
 
     private fun onMemoLoaded(row: MemoDetail) {
@@ -96,12 +117,14 @@ class NoteViewModel(
             title = row.title.orEmpty()
             savedTitle = title
             savedMarkdown = row.contentMarkdown
+            savedJson = jsonOf(row)
             if (wantsEditing && readOnlyReason == null) startEditing() else pushViewer(row)
         } else if (!editing) {
             // Server or sync updates refresh the reader; never while the user is typing.
             title = row.title.orEmpty()
             savedTitle = title
             savedMarkdown = row.contentMarkdown
+            savedJson = jsonOf(row)
             pushViewer(row)
         }
     }
@@ -155,16 +178,213 @@ class NoteViewModel(
         val s = scope ?: return@withLock
         if (bodyDirty) snapshot?.let { (md, json) -> pendingMarkdown = md; pendingJson = json }
         val markdown = if (bodyDirty) pendingMarkdown ?: savedMarkdown else savedMarkdown
-        if (title == savedTitle && markdown == savedMarkdown) return@withLock
+        val json = if (bodyDirty) pendingJson else null
+        if (title == savedTitle && markdown == savedMarkdown && (json == null || json == savedJson)) {
+            return@withLock
+        }
         try {
-            repo.saveLocal(s, memoId.value, title, markdown, if (bodyDirty) pendingJson else null)
+            repo.saveLocal(s, memoId.value, title, markdown, json)
             savedTitle = title
             savedMarkdown = markdown
+            if (json != null) savedJson = json
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             _messages.emit("保存失败：${describe(e)}")
         }
+    }
+
+    fun insertImages(
+        context: Context,
+        uris: List<Uri>,
+        editorInsert: suspend (src: String, alt: String) -> Boolean,
+        editorGroup: suspend (List<String>) -> Boolean,
+        takeSnapshot: suspend () -> Pair<String, String>?,
+    ) {
+        if (uris.isEmpty() || uploadProgress != null || !editing) return
+        val session = container.sessions.session.value ?: return
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val compress = container.uiPreferences.compressImages.value
+            val isOnline = NotesRepository.isNetworkLikelyAvailable(appContext)
+            val insertedUrls = mutableListOf<String>()
+            var stagedCount = 0
+            var firstError: String? = null
+
+            try {
+                for ((index, uri) in uris.withIndex()) {
+                    val suffix = if (uris.size > 1) " (${index + 1}/${uris.size})" else ""
+                    uploadProgress = UploadProgress("正在处理图片$suffix…")
+                    val prepared = ImageCompressor.prepareImageFromUri(
+                        context = appContext,
+                        uri = uri,
+                        compressEnabled = compress,
+                        stagingDir = container.resourceCache.stagingDir,
+                    )
+                    uploadProgress = UploadProgress(
+                        label = if (isOnline) "正在上传图片$suffix…" else "正在保存离线图片$suffix…",
+                        fraction = if (isOnline) 0f else null,
+                    )
+                    val inserted = repo.uploadOrStageResource(
+                        session = session,
+                        memoId = memoId.value,
+                        prepared = prepared,
+                        isOnline = isOnline,
+                    ) { uploaded, total ->
+                        if (total > 0L) {
+                            uploadProgress = UploadProgress(
+                                label = "正在上传图片$suffix…",
+                                fraction = (uploaded.toFloat() / total.toFloat()).coerceIn(0f, 1f),
+                            )
+                        }
+                    }
+                    if (inserted.resolvedMemoId != memoId.value) memoId.value = inserted.resolvedMemoId
+                    if (inserted.isOfflineStaged) stagedCount += 1
+
+                    val ok = editorInsert(inserted.url, inserted.filename)
+                    if (ok) {
+                        insertedUrls += inserted.url
+                    } else if (firstError == null) {
+                        firstError = "编辑器未能插入图片"
+                    }
+                }
+
+                if (insertedUrls.isNotEmpty()) {
+                    editorGroup(insertedUrls)
+                    bodyDirty = true
+                    save(takeSnapshot())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                firstError = describe(e)
+            } finally {
+                uploadProgress = null
+            }
+
+            when {
+                firstError != null -> _messages.emit("插入图片失败：$firstError")
+                stagedCount > 0 -> _messages.emit("当前离线，已暂存 $stagedCount 张图片到本机，联网后自动上传")
+            }
+        }
+    }
+
+    fun insertAttachment(
+        context: Context,
+        uri: Uri,
+        takeSnapshot: suspend () -> Pair<String, String>?,
+    ) {
+        if (uploadProgress != null || !editing) return
+        val session = container.sessions.session.value ?: return
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            var stagedOffline = false
+            try {
+                uploadProgress = UploadProgress("正在读取文件…")
+                val prepared = ImageCompressor.prepareAttachmentFromUri(
+                    context = appContext,
+                    uri = uri,
+                    stagingDir = container.resourceCache.stagingDir,
+                )
+                val isOnline = NotesRepository.isNetworkLikelyAvailable(appContext)
+                uploadProgress = UploadProgress(
+                    label = if (isOnline) "正在上传 ${prepared.filename}…" else "正在暂存 ${prepared.filename}…",
+                    fraction = if (isOnline) 0f else null,
+                )
+                val inserted = repo.uploadOrStageResource(
+                    session = session,
+                    memoId = memoId.value,
+                    prepared = prepared,
+                    isOnline = isOnline,
+                ) { uploaded, total ->
+                    if (total > 0L) {
+                        uploadProgress = UploadProgress(
+                            label = "正在上传 ${prepared.filename}…",
+                            fraction = (uploaded.toFloat() / total.toFloat()).coerceIn(0f, 1f),
+                        )
+                    }
+                }
+                if (inserted.resolvedMemoId != memoId.value) memoId.value = inserted.resolvedMemoId
+                stagedOffline = inserted.isOfflineStaged
+
+                val snap = takeSnapshot()
+                val baseJson = snap?.second?.takeIf { it.isNotBlank() }
+                    ?: memo?.let(::jsonOf)
+                    ?: """{"type":"doc","content":[{"type":"paragraph"}]}"""
+                val baseMd = snap?.first ?: memo?.contentMarkdown.orEmpty()
+                val nextJson = ResourceDocumentCodec.appendAttachmentToDoc(
+                    contentJson = baseJson,
+                    url = inserted.url,
+                    filename = inserted.filename,
+                    mimeType = inserted.mimeType,
+                    byteSize = inserted.byteSize,
+                )
+                val nextMd = ResourceDocumentCodec.appendAttachmentToMarkdown(
+                    markdown = baseMd,
+                    url = inserted.url,
+                    filename = inserted.filename,
+                )
+                pendingMarkdown = nextMd
+                pendingJson = nextJson
+                bodyDirty = true
+                save(nextMd to nextJson)
+                _request.value = EditorRequest(
+                    mode = Mode.Editor,
+                    decision = EditorContentSource.Decision(useJson = true, payload = nextJson),
+                    seq = ++seq,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _messages.emit("插入附件失败：${describe(e)}")
+                return@launch
+            } finally {
+                uploadProgress = null
+            }
+            if (stagedOffline) {
+                _messages.emit("当前离线，附件已暂存本机，联网后自动上传")
+            }
+        }
+    }
+
+    suspend fun renameResource(
+        target: ResourceTarget,
+        newFilename: String,
+        takeSnapshot: suspend () -> Pair<String, String>?,
+    ) {
+        val session = container.sessions.session.value ?: error("登录已失效")
+        saveJob?.cancel()
+        val snap = if (editing) takeSnapshot() else null
+        val updated = repo.renameResource(session, memoId.value, target, newFilename, snap) ?: return
+        applyExternalDocMutation(updated)
+    }
+
+    suspend fun deleteResource(
+        target: ResourceTarget,
+        takeSnapshot: suspend () -> Pair<String, String>?,
+    ) {
+        val session = container.sessions.session.value ?: error("登录已失效")
+        saveJob?.cancel()
+        val snap = if (editing) takeSnapshot() else null
+        val updated = repo.deleteResource(session, memoId.value, target, snap) ?: return
+        applyExternalDocMutation(updated)
+    }
+
+    private fun applyExternalDocMutation(updated: MemoDetail) {
+        memo = updated
+        savedTitle = updated.title.orEmpty()
+        savedMarkdown = updated.contentMarkdown
+        savedJson = jsonOf(updated)
+        bodyDirty = false
+        pendingMarkdown = null
+        pendingJson = null
+        val mode = if (editing) Mode.Editor else Mode.Viewer
+        val decision = EditorContentSource.resolve(mode, savedJson.orEmpty(), updated.contentMarkdown)
+        _request.value = EditorRequest(mode, decision, ++seq)
+    }
+
+    fun showMessage(message: String) {
+        _messages.tryEmit(message)
     }
 
     /** Leaves edit mode after saving the editor's final state. */
@@ -179,6 +399,7 @@ class NoteViewModel(
             memo?.let { row ->
                 val latest = scope?.let { repo.resolveMemo(it, row.id) } ?: row
                 memo = latest
+                savedJson = jsonOf(latest)
                 _request.value = EditorRequest(Mode.Viewer, EditorContentSource.resolve(Mode.Viewer, jsonOf(latest), latest.contentMarkdown), ++seq)
             }
             container.sync.requestSync(300)
@@ -191,7 +412,9 @@ class NoteViewModel(
         if (editing) save(snapshot)
         val s = scope ?: return
         val row = repo.resolveMemo(s, memoId.value) ?: return
-        val empty = row.title.isNullOrBlank() && row.contentMarkdown.isBlank()
+        val json = jsonOf(row)
+        val hasMediaOrLink = json.contains("\"image\"") || json.contains("\"link\"")
+        val empty = row.title.isNullOrBlank() && row.contentMarkdown.isBlank() && !hasMediaOrLink
         if (empty && row.id.startsWith("local:")) repo.discardLocal(s, row.id)
         else container.sync.requestSync(300)
     }

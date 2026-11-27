@@ -11,39 +11,60 @@ import com.nullptr.evernotes.data.db.OutboxEntity
 import com.nullptr.evernotes.data.db.OutboxEntity.Companion.KIND_CREATE
 import com.nullptr.evernotes.data.db.OutboxEntity.Companion.STATUS_CONFLICT
 import com.nullptr.evernotes.data.db.OutboxEntity.Companion.STATUS_ERROR
+import com.nullptr.evernotes.editor.ResourceCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonElement
+import java.io.IOException
 
 data class FlushResult(var attempted: Int = 0, var synced: Int = 0, var failed: Int = 0, var conflicted: Int = 0)
 
 /**
  * Pushes queued local writes to the server.
- * Port of apps/ios/EdgeEver/Data/Sync/OutboxFlusher.swift, including its policy:
- * when the server moved on since the edit started, the local body is applied on top
- * of the latest server revision (the server keeps the previous one in revision history).
+ * Uploads any offline-staged pending resources first and rewrites their placeholder URLs
+ * before persisting the memo body to the server, so `local-` URLs never leave the device.
  */
 class OutboxFlusher(
     private val outbox: OutboxStore,
     private val local: LocalStore,
     private val client: ApiClient,
+    private val pendingResources: PendingResourceStore,
+    private val resourceCache: ResourceCache,
+    private val onResourcesRewritten: (memoId: String, replacements: Map<String, String>) -> Unit = { _, _ -> },
 ) {
+    private sealed class SyncOutcome {
+        data class Synced(val item: OutboxEntity, val memo: MemoDetail) : SyncOutcome()
+        data object Discarded : SyncOutcome()
+    }
+
     suspend fun flush(scope: String, force: Boolean): FlushResult {
-        if (force) outbox.armImmediateRetry(scope)
+        if (force) {
+            outbox.armImmediateRetry(scope)
+            pendingResources.armImmediateRetry(scope)
+        }
         val result = FlushResult()
         for (item in outbox.flushable(scope)) {
             result.attempted++
             if (!outbox.markSyncing(scope, item)) continue
+            var activeItem = item
             try {
-                val memo = syncItem(scope, item)
-                applySuccess(scope, item, memo)
-                result.synced++
+                when (val outcome = syncItemAndResources(scope, item)) {
+                    is SyncOutcome.Discarded -> result.synced++
+                    is SyncOutcome.Synced -> {
+                        activeItem = outcome.item
+                        applySuccess(scope, outcome.item, outcome.memo)
+                        val latestLocal = local.getMemo(scope, outcome.memo.id) ?: outcome.memo
+                        val latestJson = EdgeJson.encodeToString(JsonElement.serializer(), latestLocal.contentJson)
+                        pendingResources.cleanupAfterMemoSync(scope, outcome.memo.id, latestLocal.contentMarkdown, latestJson)
+                        result.synced++
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val conflict = (e as? ApiException)?.isRevisionConflict == true
-                Log.w(TAG, "sync ${item.id} failed", e)
+                Log.w(TAG, "sync ${activeItem.id} failed", e)
                 outbox.markFailed(
-                    scope, item,
+                    scope, activeItem,
                     status = if (conflict) STATUS_CONFLICT else STATUS_ERROR,
                     error = e.message ?: e.javaClass.simpleName,
                     retry = !conflict,
@@ -86,21 +107,144 @@ class OutboxFlusher(
             createdAt = server.createdAt,
         ) ?: server
 
-    private suspend fun syncItem(scope: String, item: OutboxEntity): MemoDetail = when (item.kind) {
-        KIND_CREATE -> {
-            val p = item.createPayload()
-            client.createMemo(
+    private suspend fun syncItemAndResources(scope: String, item: OutboxEntity): SyncOutcome {
+        val preUploaded = pendingResources.uploadedMap(scope)
+        if (item.kind == KIND_CREATE) {
+            val raw = item.createPayload()
+            val md = PendingResourceStore.rewriteUrls(raw.contentMarkdown, preUploaded)
+            val json = raw.contentJson?.let { PendingResourceStore.rewriteUrls(it, preUploaded) }
+            val localIds = PendingResourceStore.referencedLocalIds(md, json)
+            if (localIds.isEmpty()) {
+                val created = client.createMemo(
+                    CreateMemoBody(
+                        notebookId = raw.notebookId,
+                        title = raw.title,
+                        contentMarkdown = md,
+                        contentJson = parseJson(json),
+                        tags = raw.tags,
+                        createdAt = raw.createdAt,
+                    ),
+                )
+                return SyncOutcome.Synced(item, created)
+            }
+
+            // Materialize the memo without local placeholder URLs, then upload resources onto its server id.
+            val created = client.createMemo(
                 CreateMemoBody(
-                    notebookId = p.notebookId, title = p.title, contentMarkdown = p.contentMarkdown,
-                    contentJson = parseJson(p.contentJson), tags = p.tags, createdAt = p.createdAt,
+                    notebookId = raw.notebookId,
+                    title = raw.title,
+                    contentMarkdown = PendingResourceStore.stripLocalPlaceholdersFromMarkdown(md),
+                    contentJson = null,
+                    tags = raw.tags,
+                    createdAt = raw.createdAt,
                 ),
             )
+            local.replaceLocalMemoId(scope, item.memoId, mergeServerBase(local.getMemo(scope, item.memoId), created))
+            pendingResources.reassignMemo(scope, item.memoId, created.id)
+            val promoted = outbox.promoteCreateAfterMaterialize(scope, item, created)
+            if (promoted == null) {
+                runCatching { client.deleteMemo(created.id) }
+                pendingResources.deleteForMemo(scope, created.id)
+                return SyncOutcome.Discarded
+            }
+            val updatedPayload = uploadAndRewriteForUpdate(scope, created.id, promoted.updatePayload())
+            val memo = applyMemoUpdate(scope, created.id, updatedPayload)
+            return SyncOutcome.Synced(promoted, memo)
         }
-        else -> applyMemoUpdate(scope, item.memoId, item.updatePayload())
+
+        val rawUpdate = item.updatePayload()
+        var targetId = item.memoId
+        if (targetId.startsWith("local:")) {
+            val mapped = local.remoteIdFor(scope, targetId)
+            if (mapped != null) {
+                targetId = mapped
+                pendingResources.reassignMemo(scope, item.memoId, targetId)
+            } else {
+                val localMemo = local.getMemo(scope, targetId)
+                val created = client.createMemo(
+                    CreateMemoBody(
+                        notebookId = rawUpdate.notebookId,
+                        title = rawUpdate.title,
+                        contentMarkdown = PendingResourceStore.stripLocalPlaceholdersFromMarkdown(rawUpdate.contentMarkdown),
+                        contentJson = null,
+                        tags = rawUpdate.tags,
+                        createdAt = localMemo?.createdAt,
+                    ),
+                )
+                local.replaceLocalMemoId(scope, targetId, mergeServerBase(localMemo, created))
+                pendingResources.reassignMemo(scope, targetId, created.id)
+                targetId = created.id
+            }
+        }
+        val updatedPayload = uploadAndRewriteForUpdate(scope, targetId, rawUpdate)
+        val memo = applyMemoUpdate(scope, targetId, updatedPayload)
+        return SyncOutcome.Synced(item, memo)
+    }
+
+    private suspend fun uploadAndRewriteForUpdate(
+        scope: String,
+        memoId: String,
+        payload: MemoUpdatePayload,
+    ): MemoUpdatePayload {
+        val replacements = LinkedHashMap<String, String>()
+        replacements.putAll(pendingResources.uploadedMap(scope))
+        var md = PendingResourceStore.rewriteUrls(payload.contentMarkdown, replacements)
+        var json = payload.contentJson?.let { PendingResourceStore.rewriteUrls(it, replacements) }
+
+        val localIds = PendingResourceStore.referencedLocalIds(md, json)
+        if (localIds.isNotEmpty() && !memoId.startsWith("local:")) {
+            val uploadedNow = LinkedHashMap<String, String>()
+            for (localId in localIds) {
+                val row = pendingResources.get(scope, localId)
+                    ?: throw IOException("待上传的本地附件已丢失（$localId）")
+                val existingRemote = row.remoteUrl?.takeIf { it.isNotBlank() }
+                if (existingRemote != null) {
+                    uploadedNow[row.placeholderUrl] = existingRemote
+                    continue
+                }
+                val file = pendingResources.fileFor(row)
+                if (!file.isFile || file.length() <= 0L) {
+                    pendingResources.markFailed(scope, row, "本地附件文件已丢失", retry = false)
+                    throw IOException("待上传的本地附件文件已丢失：${row.filename}")
+                }
+                pendingResources.markUploading(scope, row.id)
+                try {
+                    val resource = client.uploadMemoResource(
+                        memoId = memoId,
+                        file = file,
+                        filename = row.filename,
+                        mimeType = row.mimeType,
+                    )
+                    val remoteUrl = resource.url.takeIf { it.contains("/api/v1/resources/") }
+                        ?: "/api/v1/resources/${resource.id}/blob"
+                    resourceCache.putCachedFromFile(client, remoteUrl, file, row.mimeType)
+                    pendingResources.markUploaded(scope, row.id, resource.id, remoteUrl)
+                    uploadedNow[row.placeholderUrl] = remoteUrl
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val retryable = e !is ApiException || e.status == 408 || e.status == 429 || e.status >= 500
+                    pendingResources.markFailed(scope, row, e.message ?: e.javaClass.simpleName, retry = retryable)
+                    throw e
+                }
+            }
+            if (uploadedNow.isNotEmpty()) {
+                replacements.putAll(uploadedNow)
+                md = PendingResourceStore.rewriteUrls(md, uploadedNow)
+                json = json?.let { PendingResourceStore.rewriteUrls(it, uploadedNow) }
+            }
+        }
+
+        if (replacements.isNotEmpty()) {
+            local.rewriteMemoResourceUrls(scope, memoId, replacements)
+            outbox.rewritePendingUrls(scope, memoId, replacements)
+            onResourcesRewritten(memoId, replacements)
+        }
+        return payload.copy(memoId = memoId, contentMarkdown = md, contentJson = json)
     }
 
     private suspend fun applyMemoUpdate(scope: String, memoId: String, p: MemoUpdatePayload): MemoDetail {
-        if (memoId.startsWith("local:")) return recreate(p)
+        if (memoId.startsWith("local:")) return recreate(scope, p)
         try {
             val session = client.createEditSession(memoId)
             val baseMatches = session.baseRevision == p.expectedRevision && session.baseContentHash == p.expectedContentHash
@@ -119,7 +263,7 @@ class OutboxFlusher(
                 ),
             )
         } catch (e: ApiException) {
-            if (shouldRecreateMissing(scope, memoId, p, e)) return recreate(p)
+            if (shouldRecreateMissing(scope, memoId, p, e)) return recreate(scope, p)
             throw e
         }
     }
@@ -131,12 +275,22 @@ class OutboxFlusher(
         return local.getMemo(scope, memoId)?.contentHash?.startsWith("local:") == true
     }
 
-    private suspend fun recreate(p: MemoUpdatePayload): MemoDetail = client.createMemo(
-        CreateMemoBody(
-            notebookId = p.notebookId, title = p.title, contentMarkdown = p.contentMarkdown,
-            contentJson = parseJson(p.contentJson), tags = p.tags,
-        ),
-    )
+    private suspend fun recreate(scope: String, p: MemoUpdatePayload): MemoDetail {
+        val localIds = PendingResourceStore.referencedLocalIds(p.contentMarkdown, p.contentJson)
+        val created = client.createMemo(
+            CreateMemoBody(
+                notebookId = p.notebookId,
+                title = p.title,
+                contentMarkdown = PendingResourceStore.stripLocalPlaceholdersFromMarkdown(p.contentMarkdown),
+                contentJson = if (localIds.isEmpty()) parseJson(p.contentJson) else null,
+                tags = p.tags,
+            ),
+        )
+        if (localIds.isEmpty()) return created
+        pendingResources.reassignMemo(scope, p.memoId, created.id)
+        val rewritten = uploadAndRewriteForUpdate(scope, created.id, p.copy(expectedRevision = created.revision, expectedContentHash = created.contentHash))
+        return applyMemoUpdate(scope, created.id, rewritten)
+    }
 
     private fun parseJson(raw: String?): JsonElement? =
         raw?.takeIf { it.isNotBlank() }?.let { runCatching { EdgeJson.parseToJsonElement(it) }.getOrNull() }

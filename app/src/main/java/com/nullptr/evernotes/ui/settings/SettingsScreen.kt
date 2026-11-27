@@ -19,6 +19,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -64,6 +65,13 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     val lastSyncedAt = session.flatMapLatest { s -> if (s == null) flowOf(null) else container.notes.lastSyncedAt(s.scope) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    val pendingResourceCount = session.flatMapLatest { s -> if (s == null) flowOf(0) else container.notes.pendingResourceCount(s.scope) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val compressImages = container.uiPreferences.compressImages
+
+    fun setCompressImages(enabled: Boolean) = container.uiPreferences.setCompressImages(enabled)
+
     fun syncNow() {
         viewModelScope.launch { container.sync.syncNow(force = true) }
     }
@@ -106,6 +114,8 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
     val sync by vm.sync.collectAsState()
     val outbox by vm.outbox.collectAsState()
     val lastSynced by vm.lastSyncedAt.collectAsState()
+    val pendingResources by vm.pendingResourceCount.collectAsState()
+    val compressImages by vm.compressImages.collectAsState()
     var confirmLogout by remember { mutableStateOf(false) }
     val uri = LocalUriHandler.current
 
@@ -136,6 +146,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 Section("同步") {
                     Line("上次同步", lastSynced?.let { formatRelative(it) } ?: "尚未同步")
                     Line("待上传", if (outbox.isEmpty()) "无" else "${outbox.size} 条")
+                    if (pendingResources > 0) Line("待上传附件", "$pendingResources 个")
                     sync.lastError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     Button(onClick = vm::syncNow, enabled = !sync.running, modifier = Modifier.fillMaxWidth()) {
                         Text(if (sync.running) "同步中…" else "立即同步")
@@ -145,6 +156,25 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             if (outbox.isNotEmpty()) {
                 item { Text("未同步的修改", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp)) }
                 items(outbox, key = { it.id }) { item -> OutboxRow(item, onDiscard = { vm.discard(item) }) }
+            }
+            item {
+                Section("图片与附件") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("上传前压缩图片", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "长边限制 2560px 并转为 WebP，节省流量和空间（GIF 和 SVG 保持原样）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = compressImages, onCheckedChange = vm::setCompressImages)
+                    }
+                }
             }
             item {
                 Section("笔记字体") {

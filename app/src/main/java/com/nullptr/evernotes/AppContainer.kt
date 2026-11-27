@@ -10,6 +10,7 @@ import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.session.SessionStore
 import com.nullptr.evernotes.data.sync.LocalStore
 import com.nullptr.evernotes.data.sync.OutboxStore
+import com.nullptr.evernotes.data.sync.PendingResourceStore
 import com.nullptr.evernotes.data.sync.SyncCoordinator
 import com.nullptr.evernotes.data.sync.SyncWorker
 import com.nullptr.evernotes.editor.ResourceCache
@@ -46,6 +47,7 @@ class AppContainer(context: Context) {
     private val local = LocalStore(db)
     private val outbox = OutboxStore(db)
     val resourceCache = ResourceCache(appContext)
+    val pendingResources = PendingResourceStore(appContext, db)
     val uiPreferences = com.nullptr.evernotes.data.UiPreferences(appContext)
     val noteFonts = com.nullptr.evernotes.ui.theme.NoteFonts(appContext)
 
@@ -72,16 +74,19 @@ class AppContainer(context: Context) {
         sessions = sessions,
         local = local,
         outbox = outbox,
+        pendingResources = pendingResources,
+        resourceCache = resourceCache,
         clientFor = ::clientFor,
         appScope = appScope,
         scheduleBackgroundRetry = { SyncWorker.schedule(appContext) },
     )
 
-    val notes = NotesRepository(db, local, outbox, sync, ::clientFor)
+    val notes = NotesRepository(db, local, outbox, pendingResources, resourceCache, sync, ::clientFor)
     val auth = AuthRepository(sessions, ::anonymousClient, ::clientFor)
 
     suspend fun onStartup() {
         outbox.resetStaleSyncing()
+        pendingResources.resetStaleUploading()
     }
 
     init {

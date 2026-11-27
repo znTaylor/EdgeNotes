@@ -1,10 +1,21 @@
 package com.nullptr.evernotes.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Small UI state that should survive restarts, kept per account scope. */
 class UiPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("edgenotes_ui", Context.MODE_PRIVATE)
+
+    private val _compressImages = MutableStateFlow(prefs.getBoolean(KEY_COMPRESS_IMAGES, true))
+    val compressImages: StateFlow<Boolean> = _compressImages.asStateFlow()
+
+    fun setCompressImages(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_COMPRESS_IMAGES, enabled).apply()
+        _compressImages.value = enabled
+    }
 
     /** Last notebook chosen in the sidebar; null means "全部笔记". */
     fun lastNotebookId(scope: String): String? = prefs.getString(key(scope), null)
@@ -16,4 +27,8 @@ class UiPreferences(context: Context) {
     }
 
     private fun key(scope: String) = "last_notebook:$scope"
+
+    private companion object {
+        const val KEY_COMPRESS_IMAGES = "compress_images"
+    }
 }

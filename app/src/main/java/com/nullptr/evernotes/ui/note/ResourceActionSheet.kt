@@ -1,0 +1,354 @@
+package com.nullptr.evernotes.ui.note
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.nullptr.evernotes.AppContainer
+import com.nullptr.evernotes.BuildConfig
+import com.nullptr.evernotes.editor.ResourceDocumentCodec
+import com.nullptr.evernotes.editor.ResourceTarget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ResourceActionSheet(
+    target: ResourceTarget,
+    container: AppContainer,
+    canMutate: Boolean,
+    onOpenPdf: (file: File, filename: String) -> Unit,
+    onPreviewImage: (source: String, alt: String) -> Unit,
+    onRequestSaveAs: (file: File, suggestedName: String, mimeType: String) -> Unit,
+    onRename: suspend (ResourceTarget, String) -> Unit,
+    onDelete: suspend (ResourceTarget) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var renaming by remember(target) { mutableStateOf(false) }
+    var filenameInput by remember(target) { mutableStateOf(target.filename) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var busyMessage by remember { mutableStateOf<String?>(null) }
+    var downloadFraction by remember { mutableFloatStateOf(-1f) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    suspend fun fetchPreparedFile(): Triple<File, String, File> {
+        val session = container.sessions.session.value ?: error("未登录")
+        val (rawFile, resolvedMime) = container.resourceCache.resolveToFile(
+            client = container.clientFor(session),
+            pendingResources = container.pendingResources,
+            scope = session.scope,
+            source = target.href,
+        ) { downloaded, total ->
+            if (total > 0L) downloadFraction = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        }
+        val finalMime = ResourceDocumentCodec.inferMimeType(target.filename, resolvedMime)
+        val shareable = withContext(Dispatchers.IO) {
+            container.resourceCache.prepareShareableFile(
+                sourceFile = rawFile,
+                resourceId = target.resourceId,
+                filename = target.filename,
+                mimeType = finalMime,
+            )
+        }
+        return Triple(rawFile, finalMime, shareable)
+    }
+
+    fun runOpenAttachment(forceExternal: Boolean = false) {
+        scope.launch {
+            busyMessage = "正在准备文件…"
+            downloadFraction = -1f
+            errorMessage = null
+            runCatching {
+                fetchPreparedFile()
+            }.onSuccess { (rawFile, mime, shareable) ->
+                busyMessage = null
+                if (!forceExternal && ResourceDocumentCodec.isPdf(target.filename, mime)) {
+                    onDismiss()
+                    onOpenPdf(rawFile, target.filename)
+                    return@onSuccess
+                }
+                val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", shareable)
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                try {
+                    context.startActivity(Intent.createChooser(intent, target.filename))
+                    onDismiss()
+                } catch (_: ActivityNotFoundException) {
+                    errorMessage = "设备上没有可打开此类型文件的应用，可尝试分享或保存到设备。"
+                }
+            }.onFailure {
+                busyMessage = null
+                errorMessage = it.message ?: "无法下载附件"
+            }
+        }
+    }
+
+    fun runShare() {
+        scope.launch {
+            busyMessage = "正在准备分享…"
+            downloadFraction = -1f
+            errorMessage = null
+            runCatching {
+                fetchPreparedFile()
+            }.onSuccess { (_, mime, shareable) ->
+                busyMessage = null
+                val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", shareable)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = mime
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(intent, "分享 ${target.filename}"))
+                onDismiss()
+            }.onFailure {
+                busyMessage = null
+                errorMessage = it.message ?: "分享失败"
+            }
+        }
+    }
+
+    fun runSave() {
+        scope.launch {
+            busyMessage = "正在准备保存…"
+            downloadFraction = -1f
+            errorMessage = null
+            runCatching {
+                fetchPreparedFile()
+            }.onSuccess { (rawFile, mime, shareable) ->
+                busyMessage = null
+                if (target.kind == ResourceTarget.Kind.Image) {
+                    saveImageToGallery(context, rawFile, target.filename, mime)
+                    Toast.makeText(context, "已保存到相册", Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                } else {
+                    onDismiss()
+                    onRequestSaveAs(shareable, shareable.name, mime)
+                }
+            }.onFailure {
+                busyMessage = null
+                errorMessage = it.message ?: "保存失败"
+            }
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = { if (busyMessage == null) onDismiss() }) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp),
+        ) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                Text(
+                    text = if (renaming) {
+                        if (target.kind == ResourceTarget.Kind.Image) "重命名图片" else "重命名附件"
+                    } else {
+                        if (target.kind == ResourceTarget.Kind.Image) "图片操作" else "附件操作"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = target.filename,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (busyMessage != null) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    Text(busyMessage.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
+                    if (downloadFraction >= 0f) {
+                        LinearProgressIndicator(progress = { downloadFraction }, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            errorMessage?.let {
+                Text(
+                    text = it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                )
+            }
+
+            if (renaming) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedTextField(
+                        value = filenameInput,
+                        onValueChange = { filenameInput = it },
+                        label = { Text("文件名") },
+                        singleLine = true,
+                        enabled = busyMessage == null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        OutlinedButton(onClick = { renaming = false }, enabled = busyMessage == null) {
+                            Text("取消")
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            enabled = busyMessage == null && filenameInput.trim().isNotEmpty(),
+                            onClick = {
+                                scope.launch {
+                                    busyMessage = "正在重命名…"
+                                    errorMessage = null
+                                    runCatching { onRename(target, filenameInput.trim()) }
+                                        .onSuccess {
+                                            busyMessage = null
+                                            onDismiss()
+                                        }
+                                        .onFailure {
+                                            busyMessage = null
+                                            errorMessage = it.message ?: "重命名失败"
+                                        }
+                                }
+                            },
+                        ) { Text("保存") }
+                    }
+                }
+            } else {
+                if (target.kind == ResourceTarget.Kind.Image) {
+                    ActionItem(Icons.Default.Fullscreen, "全屏查看", enabled = busyMessage == null) {
+                        onDismiss()
+                        onPreviewImage(target.href, target.filename)
+                    }
+                } else {
+                    ActionItem(Icons.AutoMirrored.Filled.OpenInNew, "打开", enabled = busyMessage == null) {
+                        runOpenAttachment(forceExternal = false)
+                    }
+                    if (ResourceDocumentCodec.isPdf(target.filename, null)) {
+                        ActionItem(Icons.AutoMirrored.Filled.OpenInNew, "用其他应用打开", enabled = busyMessage == null) {
+                            runOpenAttachment(forceExternal = true)
+                        }
+                    }
+                }
+                ActionItem(Icons.Default.Share, "分享", enabled = busyMessage == null) { runShare() }
+                ActionItem(
+                    Icons.Default.Download,
+                    if (target.kind == ResourceTarget.Kind.Image) "保存到相册" else "保存到设备",
+                    enabled = busyMessage == null,
+                ) { runSave() }
+
+                if (canMutate) {
+                    ActionItem(Icons.Default.Edit, "重命名", enabled = busyMessage == null) {
+                        renaming = true
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    ActionItem(
+                        icon = Icons.Default.Delete,
+                        label = "删除",
+                        enabled = busyMessage == null,
+                        destructive = true,
+                    ) { confirmDelete = true }
+                }
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(if (target.kind == ResourceTarget.Kind.Image) "删除图片？" else "删除附件？") },
+            text = { Text("该资源将从云端存储和当前笔记中删除，此操作无法撤销。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        scope.launch {
+                            busyMessage = "正在删除…"
+                            errorMessage = null
+                            runCatching { onDelete(target) }
+                                .onSuccess {
+                                    busyMessage = null
+                                    onDismiss()
+                                }
+                                .onFailure {
+                                    busyMessage = null
+                                    errorMessage = it.message ?: "删除失败"
+                                }
+                        }
+                    },
+                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ActionItem(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    ListItem(
+        leadingContent = { Icon(icon, contentDescription = null, tint = tint) },
+        headlineContent = { Text(label, color = tint) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick),
+    )
+}

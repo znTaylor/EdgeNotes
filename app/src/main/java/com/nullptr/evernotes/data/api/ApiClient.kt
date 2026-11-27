@@ -1,6 +1,11 @@
 package com.nullptr.evernotes.data.api
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -19,7 +24,12 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
+import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -131,6 +141,12 @@ class ApiClient(
 
     // Resources
 
+    data class DownloadedResource(
+        val file: File,
+        val mimeType: String,
+        val byteSize: Long,
+    )
+
     /** True when [url] points at this instance, so it may carry the session token. */
     fun isSameOrigin(url: HttpUrl): Boolean =
         url.scheme == baseUrl.scheme && url.host == baseUrl.host && url.port == baseUrl.port
@@ -140,6 +156,164 @@ class ApiClient(
         val builder = Request.Builder().url(url).get().header("Accept", "*/*")
         if (token != null && isSameOrigin(url)) builder.header("Authorization", "Bearer $token")
         return builder.build()
+    }
+
+    /**
+     * Uploads a file to a memo via the server's resumable multipart upload endpoints:
+     * POST `/api/v1/memos/:id/resource-uploads` -> PUT parts -> POST complete.
+     * Streams each slice directly from disk in 64 KiB chunks so large attachments fit in low memory.
+     */
+    suspend fun uploadMemoResource(
+        memoId: String,
+        file: File,
+        filename: String,
+        mimeType: String,
+        onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): Resource {
+        require(file.isFile && file.length() > 0L) { "待上传的文件不存在或为空" }
+        val totalBytes = file.length()
+        val cleanName = filename.trim().ifEmpty { "attachment" }
+        val cleanMime = mimeType.trim().ifEmpty { "application/octet-stream" }
+
+        val upload = send<StartResourceUploadBody, ResourceUploadResponse>(
+            path = "/api/v1/memos/${seg(memoId)}/resource-uploads",
+            method = "POST",
+            body = StartResourceUploadBody(cleanName, cleanMime, totalBytes),
+        ).upload
+        if (upload.partSize <= 0L || upload.partCount <= 0) {
+            throw ApiException(500, "invalid_upload_session", "服务器返回了无效的分片配置")
+        }
+
+        val uploadHttp = http.newBuilder()
+            .writeTimeout(180, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .build()
+
+        try {
+            for (partNumber in 1..upload.partCount) {
+                val start = (partNumber - 1L) * upload.partSize
+                val partLen = minOf(upload.partSize, totalBytes - start)
+                if (partLen <= 0L) break
+
+                var attempt = 0
+                while (true) {
+                    try {
+                        val partRequest = buildRequest(
+                            path = "/api/v1/resource-uploads/${seg(upload.id)}/parts/$partNumber",
+                            method = "PUT",
+                            query = emptyList(),
+                            body = FileSliceRequestBody(file, start, partLen),
+                        )
+                        execute(partRequest, ResourceUploadPartResponse.serializer(), true, uploadHttp)
+                        onProgress(minOf(start + partLen, totalBytes), totalBytes)
+                        break
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        attempt += 1
+                        val retryable = when (e) {
+                            is ApiException -> e.status == 408 || e.status == 429 || e.status >= 500
+                            is IOException -> true
+                            else -> false
+                        }
+                        if (!retryable || attempt >= 3) throw e
+                        delay(attempt * 300L)
+                    }
+                }
+            }
+
+            val completeRequest = buildRequest(
+                path = "/api/v1/resource-uploads/${seg(upload.id)}/complete",
+                method = "POST",
+                query = emptyList(),
+                body = "{}".toRequestBody(JSON_TYPE),
+            )
+            return execute(completeRequest, ResourceResponse.serializer(), true, uploadHttp).resource
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                runCatching { abortResourceUpload(upload.id) }
+            }
+            throw t
+        }
+    }
+
+    private suspend fun abortResourceUpload(uploadId: String) {
+        val request = buildRequest(
+            path = "/api/v1/resource-uploads/${seg(uploadId)}",
+            method = "DELETE",
+            query = emptyList(),
+            body = null,
+        )
+        execute(request, OkResponse.serializer(), notifyUnauthorized = false)
+    }
+
+    suspend fun renameResource(id: String, filename: String): Resource =
+        send<RenameResourceBody, ResourceResponse>(
+            path = "/api/v1/resources/${seg(id)}",
+            method = "PATCH",
+            body = RenameResourceBody(filename),
+        ).resource
+
+    suspend fun deleteResource(id: String) {
+        execute(
+            buildRequest("/api/v1/resources/${seg(id)}", "DELETE", emptyList(), null),
+            OkResponse.serializer(),
+            notifyUnauthorized = true,
+        )
+    }
+
+    /** Streams a resource directly to [destination] on disk without buffering the full file in RAM. */
+    suspend fun downloadResourceToFile(
+        url: HttpUrl,
+        destination: File,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): DownloadedResource = withContext(Dispatchers.IO) {
+        destination.parentFile?.mkdirs()
+        val tempFile = File(destination.parentFile, "${destination.name}.tmp.${UUID.randomUUID()}")
+        val sameOrigin = isSameOrigin(url)
+        val response = http.newCall(resourceRequest(url)).await()
+        try {
+            response.use { res ->
+                if (!res.isSuccessful) {
+                    val text = runCatching { res.body.string() }.getOrDefault("")
+                    val error = decodeError(res.code, text, res.header("Retry-After"))
+                    if (res.code == 401 && sameOrigin) failureListener?.onUnauthorized()
+                    if (error.isMfaRebindRequired && sameOrigin) failureListener?.onMfaRebindRequired()
+                    throw error
+                }
+                val body = res.body
+                val totalBytes = body.contentLength()
+                val mimeType = res.header("Content-Type")
+                    ?.substringBefore(';')
+                    ?.trim()
+                    ?.lowercase()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "application/octet-stream"
+
+                var downloaded = 0L
+                val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                body.byteStream().use { input ->
+                    tempFile.outputStream().use { output ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            onProgress(downloaded, totalBytes)
+                        }
+                    }
+                }
+                if (destination.exists()) destination.delete()
+                if (!tempFile.renameTo(destination)) {
+                    tempFile.copyTo(destination, overwrite = true)
+                    tempFile.delete()
+                }
+                DownloadedResource(file = destination, mimeType = mimeType, byteSize = downloaded)
+            }
+        } catch (t: Throwable) {
+            tempFile.delete()
+            throw t
+        }
     }
 
     // Core
@@ -180,8 +354,13 @@ class ApiClient(
         return builder.build()
     }
 
-    private suspend fun <T> execute(request: Request, deserializer: KSerializer<T>, notifyUnauthorized: Boolean): T {
-        val response = http.newCall(request).await()
+    private suspend fun <T> execute(
+        request: Request,
+        deserializer: KSerializer<T>,
+        notifyUnauthorized: Boolean,
+        client: OkHttpClient = http,
+    ): T {
+        val response = client.newCall(request).await()
         response.use {
             val text = it.body.string()
             if (!it.isSuccessful) {
@@ -198,8 +377,34 @@ class ApiClient(
         }
     }
 
+    private class FileSliceRequestBody(
+        private val file: File,
+        private val offset: Long,
+        private val length: Long,
+    ) : RequestBody() {
+        override fun contentType() = OCTET_STREAM_TYPE
+        override fun contentLength() = length
+
+        override fun writeTo(sink: BufferedSink) {
+            val buffer = ByteArray(STREAM_BUFFER_BYTES)
+            RandomAccessFile(file, "r").use { raf ->
+                raf.seek(offset)
+                var remaining = length
+                while (remaining > 0L) {
+                    val toRead = minOf(remaining, buffer.size.toLong()).toInt()
+                    val read = raf.read(buffer, 0, toRead)
+                    if (read <= 0) throw IOException("文件在上传过程中发生变化")
+                    sink.write(buffer, 0, read)
+                    remaining -= read
+                }
+            }
+        }
+    }
+
     companion object {
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val OCTET_STREAM_TYPE = "application/octet-stream".toMediaType()
+        private const val STREAM_BUFFER_BYTES = 64 * 1024
 
         /** Trims, defaults to https://, and strips trailing slashes. */
         fun normalizeBaseUrl(input: String): String {

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -62,12 +63,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +82,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nullptr.evernotes.data.ai.AiSkill
+import com.nullptr.evernotes.data.ai.AiSkillEngine
 import com.nullptr.evernotes.data.api.CompanionAction
 import com.nullptr.evernotes.data.api.CompanionAnswer
 import com.nullptr.evernotes.data.api.CompanionMemory
@@ -88,6 +93,7 @@ import com.nullptr.evernotes.data.api.CompanionTurn
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
 import com.nullptr.evernotes.ui.note.AiMarkdownPreview
+import com.nullptr.evernotes.ui.note.AiSkillsManagerDialog
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -102,7 +108,13 @@ fun CompanionScreen(
     var showThreadsMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showMemoriesSheet by remember { mutableStateOf(false) }
+    var showSkillsSheet by remember { mutableStateOf(false) }
+    var showSkillsManager by remember { mutableStateOf(false) }
     var confirmClearHistory by remember { mutableStateOf(false) }
+
+    val allSkills by vm.allSkills.collectAsState()
+    val companionSkills = remember(allSkills) { allSkills.filter { it.enabled && it.supportsCompanion() } }
+    val activeSkills = vm.activeSkills()
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
 
@@ -186,6 +198,10 @@ fun CompanionScreen(
                         }
                         DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                             DropdownMenuItem(
+                                text = { Text("管理技能库 (Skills)") },
+                                onClick = { showMoreMenu = false; showSkillsManager = true },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("刷新") },
                                 onClick = { showMoreMenu = false; vm.reload(keepActiveThread = true) },
                             )
@@ -231,6 +247,20 @@ fun CompanionScreen(
                     onClick = { vm.useMemory = !vm.useMemory },
                     label = { Text("记忆 (${vm.memories.size})") },
                 )
+                FilterChip(
+                    selected = activeSkills.isNotEmpty(),
+                    onClick = { showSkillsSheet = true },
+                    leadingIcon = { Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(if (activeSkills.isEmpty()) "技能" else "技能 (${activeSkills.size})") },
+                )
+                activeSkills.forEach { skill ->
+                    InputChip(
+                        selected = true,
+                        onClick = { vm.removeActiveSkill(skill.id) },
+                        label = { Text(skill.name, maxLines = 1) },
+                        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "移除技能", modifier = Modifier.size(16.dp)) },
+                    )
+                }
                 vm.focus?.let { f ->
                     InputChip(
                         selected = true,
@@ -254,6 +284,7 @@ fun CompanionScreen(
                         EmptyCompanionView(
                             hasFocusNote = vm.focus != null,
                             focusTitle = vm.focus?.title,
+                            skills = companionSkills,
                             onSelectPrompt = { prompt -> vm.sendMessage(prompt) },
                         )
                     }
@@ -318,6 +349,71 @@ fun CompanionScreen(
 
             HorizontalDivider()
 
+            val slashSuggestions = remember(input, companionSkills, vm.isStreaming) {
+                if (vm.isStreaming) emptyList() else AiSkillEngine.filterSlashSuggestions(input, companionSkills)
+            }
+            if (slashSuggestions.isNotEmpty()) {
+                Surface(
+                    tonalElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp),
+                ) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                        items(slashSuggestions, key = { "slash_${it.id}" }) { skill ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { input = "/${skill.slug} " }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "/${skill.slug}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = skill.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (skill.description.isNotBlank()) {
+                                        Text(
+                                            text = skill.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        input = ""
+                                        vm.sendMessage("/${skill.slug}")
+                                    },
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "立即运行技能",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+
             // Composer
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -328,7 +424,7 @@ fun CompanionScreen(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
-                    placeholder = { Text("问问你的笔记库，或让我帮你整理笔记…") },
+                    placeholder = { Text("问问你的笔记库，或输入 / 调用技能…") },
                     maxLines = 4,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(
@@ -372,6 +468,32 @@ fun CompanionScreen(
         )
     }
 
+    if (showSkillsSheet) {
+        CompanionSkillsPickerSheet(
+            skills = companionSkills,
+            activeSkillIds = vm.activeSkillIds.toSet(),
+            onToggle = { skill -> vm.toggleActiveSkill(skill.id) },
+            onQuickRun = { skill ->
+                showSkillsSheet = false
+                vm.sendMessage("/${skill.slug}")
+            },
+            onManage = {
+                showSkillsSheet = false
+                showSkillsManager = true
+            },
+            onDismiss = { showSkillsSheet = false },
+        )
+    }
+
+    if (showSkillsManager) {
+        AiSkillsManagerDialog(
+            store = vm.skillsStore,
+            activeSkillIds = vm.activeSkillIds.toSet(),
+            onToggleActive = { skill -> vm.toggleActiveSkill(skill.id) },
+            onDismiss = { showSkillsManager = false },
+        )
+    }
+
     if (confirmClearHistory) {
         AlertDialog(
             onDismissRequest = { confirmClearHistory = false },
@@ -387,10 +509,12 @@ fun CompanionScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmptyCompanionView(
     hasFocusNote: Boolean,
     focusTitle: String?,
+    skills: List<AiSkill>,
     onSelectPrompt: (String) -> Unit,
 ) {
     val starters = buildList {
@@ -427,6 +551,22 @@ private fun EmptyCompanionView(
                         text = prompt,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+        if (skills.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                for (skill in skills.take(4)) {
+                    AssistChip(
+                        onClick = { onSelectPrompt("/${skill.slug}") },
+                        leadingIcon = { Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(skill.name) },
                     )
                 }
             }
@@ -790,6 +930,96 @@ private fun CompanionMemoriesSheet(
                                 Text(mem.content, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 IconButton(onClick = { onDelete(mem) }) {
                                     Icon(Icons.Default.Delete, contentDescription = "删除记忆", tint = MaterialTheme.colorScheme.outline)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CompanionSkillsPickerSheet(
+    skills: List<AiSkill>,
+    activeSkillIds: Set<String>,
+    onToggle: (AiSkill) -> Unit,
+    onQuickRun: (AiSkill) -> Unit,
+    onManage: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 540.dp)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "挂载对话技能 (${activeSkillIds.size}/3)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onManage) { Text("管理 / 导入 SKILL.md") }
+            }
+            Text(
+                text = "挂载后 AI 伴侣在接下来的回答与工具调用中会自动遵守技能规范；也可以直接点击右侧发送图标单次运行。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider()
+            if (skills.isEmpty()) {
+                Text("暂无已启用的伴侣技能", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 20.dp))
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(skills, key = { it.id }) { skill ->
+                        val active = skill.id in activeSkillIds
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            tonalElevation = if (active) 3.dp else 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggle(skill) },
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Switch(checked = active, onCheckedChange = { onToggle(skill) })
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${skill.name}  /${skill.slug}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (skill.description.isNotBlank()) {
+                                        Text(
+                                            text = skill.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { onQuickRun(skill) }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "运行技能",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
                             }
                         }

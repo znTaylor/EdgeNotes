@@ -110,6 +110,7 @@ class AppContainer(context: Context) {
     val notes = NotesRepository(db, local, outbox, pendingResources, resourceCache, sync, ::clientFor)
     val auth = AuthRepository(sessions, ::anonymousClient, ::clientFor)
     val ai = AiService(http, ::clientFor)
+    val aiSkills = com.nullptr.evernotes.data.ai.AiSkillsStore(appContext)
     val companion = CompanionService(http, ::clientFor) { sync.requestSync(300) }
     val speech = SpeechTranscriptionService(http, ::clientFor)
 

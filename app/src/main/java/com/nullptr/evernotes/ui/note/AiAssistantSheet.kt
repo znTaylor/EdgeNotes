@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -71,6 +72,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -90,6 +92,7 @@ import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.data.MemoTags
 import com.nullptr.evernotes.data.ai.AiDraftCompletion
 import com.nullptr.evernotes.data.ai.AiDraftIncompleteReason
+import com.nullptr.evernotes.data.ai.AiSkill
 import com.nullptr.evernotes.data.ai.AiStreamEvent
 import com.nullptr.evernotes.data.api.AiGenerateBody
 import com.nullptr.evernotes.data.api.AiModelConfig
@@ -137,6 +140,7 @@ private data class AiDraftVersion(
     val targetLanguage: String?,
     val tone: String?,
     val instruction: String?,
+    val activeSkill: AiSkill? = null,
     val allowsReplace: Boolean,
     val sourceText: String,
     val requestText: String,
@@ -224,6 +228,10 @@ fun AiAssistantSheet(
     var modelMenuOpen by remember { mutableStateOf(false) }
     var configReloadNonce by remember { mutableIntStateOf(0) }
     var showPromptsManager by remember { mutableStateOf(false) }
+    var showSkillsManager by remember { mutableStateOf(false) }
+
+    val allSkills by container.aiSkills.skills.collectAsState()
+    val noteSkills = remember(allSkills) { allSkills.filter { it.enabled && it.supportsNoteAi() } }
 
     var lastLang by remember(session.scope) {
         mutableStateOf(container.uiPreferences.lastAiTargetLanguage(session.scope))
@@ -316,6 +324,7 @@ fun AiAssistantSheet(
         targetLanguage: String? = null,
         tone: String? = null,
         instruction: String? = null,
+        activeSkill: AiSkill? = null,
         allowsReplace: Boolean = action !in NON_REPLACEABLE_ACTIONS,
         sourceOverride: String? = null,
         baseSourceForDiff: String = activeSource,
@@ -342,6 +351,7 @@ fun AiAssistantSheet(
             targetLanguage = targetLanguage,
             tone = tone,
             instruction = instruction,
+            activeSkill = activeSkill,
             allowsReplace = allowsReplace,
             sourceText = baseSourceForDiff,
             requestText = requestContent,
@@ -366,7 +376,7 @@ fun AiAssistantSheet(
             var currentText = ""
             var completion = AiDraftCompletion()
             try {
-                container.ai.streamGenerate(session, body).collect { event ->
+                container.ai.streamGenerate(session, body, activeSkill = activeSkill).collect { event ->
                     completion = completion.track(event)
                     when (event) {
                         is AiStreamEvent.Start -> Unit
@@ -716,6 +726,25 @@ fun AiAssistantSheet(
                         label = { Text(prompt.name) },
                     )
                 }
+                items(noteSkills, key = { "skill_${it.id}" }) { skill ->
+                    AssistChip(
+                        onClick = {
+                            startGeneration(
+                                label = "技能：${skill.name}",
+                                action = "custom",
+                                instruction = skill.defaultPrompt.ifBlank {
+                                    "请严格按照「${skill.name}」技能规范处理当前笔记内容。"
+                                },
+                                activeSkill = skill,
+                                allowsReplace = true,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text(skill.name) },
+                    )
+                }
                 item(key = "suggest_tags") {
                     AssistChip(
                         enabled = !tagSuggestLoading,
@@ -737,6 +766,15 @@ fun AiAssistantSheet(
                             Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
                         label = { Text("管理提示词") },
+                    )
+                }
+                item(key = "manage_skills") {
+                    AssistChip(
+                        onClick = { showSkillsManager = true },
+                        leadingIcon = {
+                            Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text("管理技能") },
                     )
                 }
             }
@@ -1187,6 +1225,7 @@ fun AiAssistantSheet(
                                 targetLanguage = activeDraft.targetLanguage,
                                 tone = activeDraft.tone,
                                 instruction = activeDraft.instruction,
+                                activeSkill = activeDraft.activeSkill,
                                 allowsReplace = activeDraft.allowsReplace,
                                 sourceOverride = activeDraft.requestText,
                                 baseSourceForDiff = activeDraft.sourceText,
@@ -1268,6 +1307,13 @@ fun AiAssistantSheet(
             session = session,
             onPromptsChanged = { prompts = it },
             onDismiss = { showPromptsManager = false },
+        )
+    }
+
+    if (showSkillsManager) {
+        AiSkillsManagerDialog(
+            store = container.aiSkills,
+            onDismiss = { showSkillsManager = false },
         )
     }
 }

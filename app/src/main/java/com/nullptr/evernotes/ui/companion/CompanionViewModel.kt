@@ -6,6 +6,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nullptr.evernotes.AppContainer
+import com.nullptr.evernotes.data.ai.AiSkill
+import com.nullptr.evernotes.data.ai.AiSkillEngine
+import com.nullptr.evernotes.data.ai.AiSkillsStore
 import com.nullptr.evernotes.data.ai.CompanionStreamEvent
 import com.nullptr.evernotes.data.api.CompanionAction
 import com.nullptr.evernotes.data.api.CompanionAnswer
@@ -21,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -58,6 +62,31 @@ class CompanionViewModel(
     var allowNotes by mutableStateOf(true)
     var allowWrites by mutableStateOf(true)
     var useMemory by mutableStateOf(true)
+
+    val skillsStore: AiSkillsStore = container.aiSkills
+    val allSkills: StateFlow<List<AiSkill>> = container.aiSkills.skills
+    var activeSkillIds by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    fun activeSkills(): List<AiSkill> {
+        val byId = allSkills.value.associateBy { it.id }
+        return activeSkillIds.mapNotNull { id ->
+            byId[id]?.takeIf { it.enabled && it.supportsCompanion() }
+        }
+    }
+
+    fun toggleActiveSkill(skillId: String) {
+        if (skillId in activeSkillIds) {
+            activeSkillIds = activeSkillIds - skillId
+        } else {
+            val trimmed = if (activeSkillIds.size >= 3) activeSkillIds.drop(1) else activeSkillIds
+            activeSkillIds = trimmed + skillId
+        }
+    }
+
+    fun removeActiveSkill(skillId: String) {
+        activeSkillIds = activeSkillIds - skillId
+    }
 
     // Live streaming state for active turn
     var streamingTurnId by mutableStateOf<String?>(null)
@@ -171,19 +200,37 @@ class CompanionViewModel(
         val msg = rawMessage.trim()
         if (msg.isEmpty() || streamJob != null) return
 
+        val companionSkills = allSkills.value.filter { it.enabled && it.supportsCompanion() }
+        val slashMatch = AiSkillEngine.matchSlashCommand(msg, companionSkills)
+        val turnSkills = (activeSkills() + listOfNotNull(slashMatch?.skill))
+            .distinctBy { it.id }
+            .take(4)
+
+        val outboundMessage = if (slashMatch != null) {
+            val rest = slashMatch.remainingMessage.ifBlank {
+                slashMatch.skill.defaultPrompt.ifBlank {
+                    "请按「${slashMatch.skill.name}」技能协助我处理当前内容。"
+                }
+            }
+            "/${slashMatch.skill.slug} $rest"
+        } else {
+            msg
+        }
+
         error = null
-        resetStreamingState(userMessage = msg)
+        resetStreamingState(userMessage = outboundMessage)
 
         streamJob = viewModelScope.launch {
             collectStream(
                 container.companion.streamTurn(
                     session = s,
                     threadId = activeThreadId,
-                    message = msg,
+                    message = outboundMessage,
                     useMemory = useMemory,
                     allowNotes = allowNotes,
                     allowWrites = allowWrites,
                     focus = focus,
+                    activeSkills = turnSkills,
                 ),
             )
         }
@@ -200,8 +247,9 @@ class CompanionViewModel(
         streamingTools = turn.tools
         streamingTodos = turn.todos
 
+        val turnSkills = activeSkills()
         streamJob = viewModelScope.launch {
-            collectStream(container.companion.resumeTurn(s, turn.id, answers))
+            collectStream(container.companion.resumeTurn(s, turn.id, answers, activeSkills = turnSkills))
         }
     }
 

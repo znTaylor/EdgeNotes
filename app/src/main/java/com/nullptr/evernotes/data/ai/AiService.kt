@@ -2,6 +2,7 @@ package com.nullptr.evernotes.data.ai
 
 import com.nullptr.evernotes.data.api.AiCapabilityReportBody
 import com.nullptr.evernotes.data.api.AiGenerateBody
+import com.nullptr.evernotes.data.api.AiPreparedGeneration
 import com.nullptr.evernotes.data.api.AiPromptTemplate
 import com.nullptr.evernotes.data.api.AiSegmentationRequest
 import com.nullptr.evernotes.data.api.AiSettingsResponse
@@ -32,21 +33,27 @@ class AiService(
     suspend fun loadPrompts(session: Session, locale: String = "zh-CN"): List<AiPromptTemplate> =
         clientFor(session).listAiPrompts(locale)
 
-    fun streamGenerate(session: Session, input: AiGenerateBody): Flow<AiStreamEvent> = channelFlow {
+    fun streamGenerate(
+        session: Session,
+        input: AiGenerateBody,
+        activeSkill: AiSkill? = null,
+    ): Flow<AiStreamEvent> = channelFlow {
         val api = clientFor(session)
         var relayNotified = false
+        fun withSkill(p: AiPreparedGeneration): AiPreparedGeneration =
+            if (activeSkill == null) p else p.copy(system = AiSkillEngine.composeNoteAiSystem(p.system, activeSkill))
         try {
             val firstInput = input.sanitized().copy(
                 segmentation = AiSegmentationRequest(depth = 0),
                 segment = null,
                 continuation = null,
             )
-            val prepared = api.prepareAiGeneration(firstInput)
+            val prepared = withSkill(api.prepareAiGeneration(firstInput))
 
             AiLongGeneration.run(
                 input = input.sanitized(),
                 first = prepared,
-                prepare = { next -> api.prepareAiGeneration(next.sanitized()) },
+                prepare = { next -> withSkill(api.prepareAiGeneration(next.sanitized())) },
                 stream = { req, emit ->
                     directClient.streamPrepared(
                         prepared = req,

@@ -64,6 +64,7 @@ import com.nullptr.evernotes.ui.common.ConflictResolutionDialog
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
 import com.nullptr.evernotes.ui.note.AiPromptsManagerDialog
+import com.nullptr.evernotes.ui.note.AiSkillsManagerDialog
 import com.nullptr.evernotes.ui.theme.AppTheme
 import com.nullptr.evernotes.ui.theme.LocalDarkTheme
 import com.nullptr.evernotes.ui.theme.NoteFont
@@ -148,6 +149,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
     var confirmLogout by remember { mutableStateOf(false) }
     var conflictTarget by remember { mutableStateOf<OutboxEntity?>(null) }
     var showPromptsManager by remember { mutableStateOf(false) }
+    var showSkillsManager by remember { mutableStateOf(false) }
     val uri = LocalUriHandler.current
 
     Scaffold(
@@ -298,6 +300,10 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                         onClick = { showPromptsManager = true },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("管理 AI 提示词模板") }
+                    OutlinedButton(
+                        onClick = { showSkillsManager = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("管理 AI 技能库 (Skills / SKILL.md)") }
                 }
             }
             item {
@@ -351,6 +357,13 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             container = vm.container,
             session = currentSession,
             onDismiss = { showPromptsManager = false },
+        )
+    }
+
+    if (showSkillsManager) {
+        AiSkillsManagerDialog(
+            store = vm.container.aiSkills,
+            onDismiss = { showSkillsManager = false },
         )
     }
 }

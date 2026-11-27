@@ -60,6 +60,7 @@ class CompanionService(
         allowNotes: Boolean,
         allowWrites: Boolean,
         focus: CompanionTurnFocus? = null,
+        activeSkills: List<AiSkill> = emptyList(),
     ): Flow<CompanionStreamEvent> = channelFlow {
         val api = clientFor(session)
         try {
@@ -75,7 +76,14 @@ class CompanionService(
                     focus = focus,
                 ),
             )
-            directClient.runTurn(prepared, api) { event ->
+            val effective = if (activeSkills.isEmpty()) {
+                prepared
+            } else {
+                prepared.copy(
+                    instructions = AiSkillEngine.composeCompanionInstructions(prepared.instructions, activeSkills),
+                )
+            }
+            directClient.runTurn(effective, api) { event ->
                 send(event)
                 if (event is CompanionStreamEvent.Done && hasWriteEffects(event.turn.tools)) {
                     onWorkspaceMutated()
@@ -94,11 +102,19 @@ class CompanionService(
         session: Session,
         turnId: String,
         answers: List<CompanionAnswer>?,
+        activeSkills: List<AiSkill> = emptyList(),
     ): Flow<CompanionStreamEvent> = channelFlow {
         val api = clientFor(session)
         try {
             val prepared = api.resumeCompanionTurn(turnId, answers)
-            directClient.runTurn(prepared, api) { event ->
+            val effective = if (activeSkills.isEmpty()) {
+                prepared
+            } else {
+                prepared.copy(
+                    instructions = AiSkillEngine.composeCompanionInstructions(prepared.instructions, activeSkills),
+                )
+            }
+            directClient.runTurn(effective, api) { event ->
                 send(event)
                 if (event is CompanionStreamEvent.Done && hasWriteEffects(event.turn.tools)) {
                     onWorkspaceMutated()

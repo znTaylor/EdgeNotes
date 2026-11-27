@@ -8,11 +8,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,15 +23,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
@@ -44,7 +53,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -60,9 +68,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -91,6 +96,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -473,7 +482,28 @@ fun NoteScreen(
                 navigationIcon = {
                     IconButton(onClick = ::leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
                 },
-                title = {},
+                title = {
+                    if (memo != null && !vm.missing) {
+                        NoteViewModePill(
+                            selected = vm.viewMode,
+                            enabled = !leaving && vm.uploadProgress == null && !vm.switchingMode,
+                            dark = dark,
+                            onSelect = { target ->
+                                if (target != vm.viewMode && !vm.switchingMode) {
+                                    if (target == NoteViewMode.MindMap && showSearchBar) {
+                                        toggleSearchBar()
+                                    } else if (vm.viewMode == NoteViewMode.RichText && showSearchBar) {
+                                        editorView?.search("", 0)
+                                    }
+                                    if (target != NoteViewMode.Outliner) {
+                                        revealedOutlineNodeId = null
+                                    }
+                                    vm.switchViewMode(target) { takeRichSnapshot() }
+                                }
+                            },
+                        )
+                    }
+                },
                 actions = {
                     if (vm.viewMode == NoteViewMode.MindMap) {
                         if (memo != null) {
@@ -485,36 +515,26 @@ fun NoteScreen(
                                     }
                                 },
                                 enabled = !leaving && vm.uploadProgress == null && !vm.switchingMode,
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(Icons.Default.Search, contentDescription = "页内查找")
                             }
                             if (!isTrashed) {
                                 IconButton(
-                                    onClick = ::openShareSheet,
-                                    enabled = !vm.switchingMode,
-                                ) {
-                                    Icon(Icons.Default.Share, contentDescription = "分享与导出")
-                                }
-                                IconButton(
                                     onClick = ::openAiAssistant,
                                     enabled = !openingAi && !vm.switchingMode,
+                                    modifier = Modifier.size(40.dp),
                                 ) {
                                     Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
                                 }
                             }
                         }
                     } else if (vm.editing) {
-                        val searchEnabled = !vm.switchingMode && (vm.viewMode != NoteViewMode.RichText || ready)
                         if (memo != null && !isTrashed) {
-                            IconButton(
-                                onClick = ::toggleSearchBar,
-                                enabled = searchEnabled,
-                            ) {
-                                Icon(Icons.Default.Search, contentDescription = "页内查找")
-                            }
                             IconButton(
                                 onClick = ::openAiAssistant,
                                 enabled = !openingAi && vm.uploadProgress == null && !vm.switchingMode,
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
                             }
@@ -523,6 +543,7 @@ fun NoteScreen(
                             IconButton(
                                 onClick = { showInsertSheet = true },
                                 enabled = vm.uploadProgress == null && !vm.switchingMode,
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(Icons.Default.AttachFile, contentDescription = "插入图片或附件")
                             }
@@ -530,6 +551,7 @@ fun NoteScreen(
                             IconButton(
                                 onClick = { showVoiceSheet = true },
                                 enabled = vm.uploadProgress == null && !vm.switchingMode,
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(Icons.Default.Mic, contentDescription = "语音速记")
                             }
@@ -537,6 +559,7 @@ fun NoteScreen(
                         IconButton(
                             onClick = { scope.launch { vm.finishEditing(takeRichSnapshot()) } },
                             enabled = vm.uploadProgress == null && !vm.switchingMode,
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Icon(Icons.Default.Check, contentDescription = "完成")
                         }
@@ -545,25 +568,22 @@ fun NoteScreen(
                         IconButton(
                             onClick = ::toggleSearchBar,
                             enabled = searchEnabled,
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Icon(Icons.Default.Search, contentDescription = "页内查找")
                         }
                         if (!isTrashed) {
                             IconButton(
-                                onClick = ::openShareSheet,
-                                enabled = !vm.switchingMode,
-                            ) {
-                                Icon(Icons.Default.Share, contentDescription = "分享与导出")
-                            }
-                            IconButton(
                                 onClick = ::openAiAssistant,
                                 enabled = !openingAi && !vm.switchingMode,
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
                             }
                             IconButton(
                                 onClick = vm::startEditing,
                                 enabled = vm.readOnlyReason == null && !vm.switchingMode,
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(Icons.Default.Edit, contentDescription = "编辑")
                             }
@@ -571,7 +591,10 @@ fun NoteScreen(
                     }
                     if (memo != null) {
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "更多") }
+                            IconButton(
+                                onClick = { menu = true },
+                                modifier = Modifier.size(40.dp),
+                            ) { Icon(Icons.Default.MoreVert, contentDescription = "更多") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 if (isTrashed) {
                                     DropdownMenuItem(
@@ -587,6 +610,14 @@ fun NoteScreen(
                                         onClick = { menu = false; confirmPermanentDelete = true },
                                     )
                                 } else {
+                                    if (vm.editing && vm.viewMode != NoteViewMode.MindMap) {
+                                        val searchEnabled = !vm.switchingMode && (vm.viewMode != NoteViewMode.RichText || ready)
+                                        DropdownMenuItem(
+                                            text = { Text("页内查找") },
+                                            enabled = searchEnabled,
+                                            onClick = { menu = false; toggleSearchBar() },
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("分享与导出") },
                                         onClick = { menu = false; openShareSheet() },
@@ -824,8 +855,6 @@ fun NoteScreen(
                         onOpenNotebookPicker = { showNotebookPicker = true },
                         onOpenTagPicker = { showTagPicker = true },
                     )
-                } else {
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 }
             } else if (memo != null) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -862,28 +891,14 @@ fun NoteScreen(
                     onOpenTagPicker = { showTagPicker = true },
                 )
             }
-            if (memo != null) {
-                NoteViewModeBar(
-                    selected = vm.viewMode,
-                    enabled = !leaving && vm.uploadProgress == null && !vm.switchingMode,
-                    onSelect = { target ->
-                        if (target != vm.viewMode && !vm.switchingMode) {
-                            if (target == NoteViewMode.MindMap && showSearchBar) {
-                                toggleSearchBar()
-                            } else if (vm.viewMode == NoteViewMode.RichText && showSearchBar) {
-                                editorView?.search("", 0)
-                            }
-                            if (target != NoteViewMode.Outliner) {
-                                revealedOutlineNodeId = null
-                            }
-                            vm.switchViewMode(target) { takeRichSnapshot() }
-                        }
-                    },
-                )
+            if (vm.editing) {
                 HorizontalDivider(
                     modifier = Modifier.padding(horizontal = 16.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                 )
+            } else if (memo != null) {
+                Spacer(Modifier.height(4.dp))
             }
             val activeOutlinerNodeId = when {
                 vm.viewMode == NoteViewMode.Outliner && showSearchBar && searchQuery.isNotBlank() ->
@@ -1393,24 +1408,83 @@ fun NoteScreen(
 }
 
 @Composable
-private fun NoteViewModeBar(
+private fun NoteViewModePill(
     selected: NoteViewMode,
     enabled: Boolean,
+    dark: Boolean,
     onSelect: (NoteViewMode) -> Unit,
 ) {
-    SingleChoiceSegmentedButtonRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+    val segmentWidth = 36.dp
+    val segmentHeight = 28.dp
+    val innerPad = 3.dp
+    val selectedIndex = NoteViewMode.entries.indexOf(selected).coerceAtLeast(0)
+    val thumbOffset by animateDpAsState(
+        targetValue = segmentWidth * selectedIndex,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "mode_pill_offset",
+    )
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (dark) 0.9f else 0.78f),
+        border = BorderStroke(
+            0.5.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.35f else 0.25f),
+        ),
+        modifier = Modifier.height(segmentHeight + innerPad * 2),
     ) {
-        NoteViewMode.entries.forEachIndexed { index, mode ->
-            SegmentedButton(
-                selected = mode == selected,
-                enabled = enabled,
-                onClick = { onSelect(mode) },
-                shape = SegmentedButtonDefaults.itemShape(index, NoteViewMode.entries.size),
-                label = { Text(mode.label, maxLines = 1) },
-            )
+        Box(modifier = Modifier.padding(innerPad)) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (dark) MaterialTheme.colorScheme.surfaceBright else MaterialTheme.colorScheme.surface,
+                shadowElevation = 2.dp,
+                border = if (dark) BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)) else null,
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(width = segmentWidth, height = segmentHeight),
+            ) {}
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                NoteViewMode.entries.forEach { mode ->
+                    val isSelected = mode == selected
+                    val icon = when (mode) {
+                        NoteViewMode.RichText -> Icons.AutoMirrored.Outlined.Article
+                        NoteViewMode.Outliner -> Icons.AutoMirrored.Filled.FormatListBulleted
+                        NoteViewMode.MindMap -> Icons.Default.AccountTree
+                    }
+                    val tint = when {
+                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        isSelected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    }
+                    val interactionSource = remember(mode) { MutableInteractionSource() }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(width = segmentWidth, height = segmentHeight)
+                            .semantics {
+                                this.role = Role.Tab
+                                this.selected = isSelected
+                            }
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                enabled = enabled,
+                                onClick = { onSelect(mode) },
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = mode.label,
+                            tint = tint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -1,0 +1,143 @@
+package com.nullptr.evernotes.editor
+
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class NoteEditorBridgeHelperTest {
+
+    @Test
+    fun parseEditorSelectionStateNormalizesNegativeAndEmptyPayloads() {
+        val selected = parseEditorSelectionState(
+            buildJsonObject {
+                put("hasSelection", true)
+                put("charCount", 18)
+            },
+        )
+        assertEquals(EditorSelectionState(hasSelection = true, charCount = 18), selected)
+
+        val inconsistentZero = parseEditorSelectionState(
+            buildJsonObject {
+                put("hasSelection", true)
+                put("charCount", 0)
+            },
+        )
+        assertEquals(EditorSelectionState(hasSelection = false, charCount = 0), inconsistentZero)
+
+        val negativeCount = parseEditorSelectionState(
+            buildJsonObject {
+                put("hasSelection", true)
+                put("charCount", -3)
+            },
+        )
+        assertEquals(EditorSelectionState(hasSelection = false, charCount = 0), negativeCount)
+
+        val deselectedPositive = parseEditorSelectionState(
+            buildJsonObject {
+                put("hasSelection", false)
+                put("charCount", 12)
+            },
+        )
+        assertEquals(EditorSelectionState(hasSelection = false, charCount = 0), deselectedPositive)
+
+        val malformed = parseEditorSelectionState(
+            buildJsonObject {
+                put("hasSelection", buildJsonObject { put("nested", true) })
+                put("charCount", "not-a-number")
+            },
+        )
+        assertEquals(EditorSelectionState(hasSelection = false, charCount = 0), malformed)
+
+        val empty = parseEditorSelectionState(buildJsonObject {})
+        assertEquals(EditorSelectionState(hasSelection = false, charCount = 0), empty)
+    }
+
+    @Test
+    fun parseCapturedEditorSelectionSupportsEditorAndDomFallbackPayloads() {
+        val editorEval = "\"{\\\"from\\\":4,\\\"to\\\":12,\\\"markdown\\\":\\\"**hello**\\\",\\\"text\\\":\\\"hello\\\"}\""
+        assertEquals(
+            AiEditorSelection(from = 4, to = 12, markdown = "**hello**", text = "hello"),
+            parseCapturedEditorSelection(editorEval),
+        )
+
+        val viewerFallbackEval = "\"{\\\"from\\\":-1,\\\"to\\\":-1,\\\"markdown\\\":\\\"阅读选中\\\",\\\"text\\\":\\\"阅读选中\\\"}\""
+        assertEquals(
+            AiEditorSelection(from = -1, to = -1, markdown = "阅读选中", text = "阅读选中"),
+            parseCapturedEditorSelection(viewerFallbackEval),
+        )
+
+        val blankEval = "\"{\\\"from\\\":-1,\\\"to\\\":-1,\\\"markdown\\\":\\\"   \\\",\\\"text\\\":\\\"   \\\"}\""
+        assertNull(parseCapturedEditorSelection(blankEval))
+        assertNull(parseCapturedEditorSelection("null"))
+        assertNull(parseCapturedEditorSelection(null))
+        assertNull(parseCapturedEditorSelection("not-json"))
+    }
+
+    @Test
+    fun parseApplyFromViewerSnapshotHandlesEncodedAndNullResults() {
+        val appliedEval = "\"{\\\"applied\\\":true,\\\"md\\\":\\\"new md\\\",\\\"json\\\":\\\"{\\\\\\\"type\\\\\\\":\\\\\\\"doc\\\\\\\"}\\\"}\""
+        assertEquals(
+            "new md" to """{"type":"doc"}""",
+            parseApplyFromViewerSnapshot(appliedEval),
+        )
+
+        val notAppliedEval = "\"{\\\"applied\\\":false,\\\"md\\\":\\\"old\\\",\\\"json\\\":\\\"{}\\\"}\""
+        assertNull(parseApplyFromViewerSnapshot(notAppliedEval))
+        assertNull(parseApplyFromViewerSnapshot("null"))
+        assertNull(parseApplyFromViewerSnapshot(null))
+        assertNull(parseApplyFromViewerSnapshot("\"{}\""))
+    }
+
+    @Test
+    fun buildConfigureOptionsJsonMatchesBridgeContract() {
+        val opts = buildConfigureOptionsJson(
+            mode = EditorContentSource.Mode.Editor,
+            dark = true,
+            placeholder = "开始输入…",
+        )
+        assertEquals(JsonPrimitive("editor"), opts["mode"]?.jsonPrimitive)
+        assertEquals(JsonPrimitive("zh-CN"), opts["locale"]?.jsonPrimitive)
+        assertEquals(JsonPrimitive("dark"), opts["theme"]?.jsonPrimitive)
+        assertEquals(JsonPrimitive("开始输入…"), opts["placeholder"]?.jsonPrimitive)
+
+        val viewerOpts = buildConfigureOptionsJson(
+            mode = EditorContentSource.Mode.Viewer,
+            dark = false,
+            placeholder = "",
+        )
+        assertEquals(JsonPrimitive("viewer"), viewerOpts["mode"]?.jsonPrimitive)
+        assertEquals(JsonPrimitive("light"), viewerOpts["theme"]?.jsonPrimitive)
+    }
+
+    @Test
+    fun resolveAskAiMenuSyncOpDeduplicatesAndRespectsCapability() {
+        assertEquals(
+            AskAiMenuSyncOp.Add,
+            resolveAskAiMenuSyncOp(canAskAi = true, itemExists = false),
+        )
+        assertEquals(
+            AskAiMenuSyncOp.None,
+            resolveAskAiMenuSyncOp(canAskAi = true, itemExists = true, itemVisible = true, itemEnabled = true),
+        )
+        assertEquals(
+            AskAiMenuSyncOp.Reveal,
+            resolveAskAiMenuSyncOp(canAskAi = true, itemExists = true, itemVisible = false, itemEnabled = true),
+        )
+        assertEquals(
+            AskAiMenuSyncOp.Reveal,
+            resolveAskAiMenuSyncOp(canAskAi = true, itemExists = true, itemVisible = true, itemEnabled = false),
+        )
+        assertEquals(
+            AskAiMenuSyncOp.Remove,
+            resolveAskAiMenuSyncOp(canAskAi = false, itemExists = true),
+        )
+        assertEquals(
+            AskAiMenuSyncOp.None,
+            resolveAskAiMenuSyncOp(canAskAi = false, itemExists = false),
+        )
+    }
+}

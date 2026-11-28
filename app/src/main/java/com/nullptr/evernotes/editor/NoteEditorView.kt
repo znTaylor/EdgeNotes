@@ -4,10 +4,15 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.util.Log
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -20,6 +25,8 @@ import com.nullptr.evernotes.data.api.EdgeJson
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -37,6 +44,85 @@ data class AiEditorSelection(
     val to: Int,
     val markdown: String,
     val text: String,
+)
+
+data class EditorSelectionState(
+    val hasSelection: Boolean = false,
+    val charCount: Int = 0,
+)
+
+internal fun parseEditorSelectionState(body: JsonObject): EditorSelectionState {
+    val rawHas = (body["hasSelection"] as? JsonPrimitive)?.booleanOrNull ?: false
+    val count = (body["charCount"] as? JsonPrimitive)?.intOrNull ?: 0
+    val valid = rawHas && count > 0
+    return EditorSelectionState(
+        hasSelection = valid,
+        charCount = if (valid) count else 0,
+    )
+}
+
+private inline fun <T> parseEvalJsonObject(
+    rawEvalResult: String?,
+    transform: (JsonObject) -> T?,
+): T? {
+    if (rawEvalResult.isNullOrBlank() || rawEvalResult == "null") return null
+    return runCatching {
+        val obj = when (val parsed = EdgeJson.parseToJsonElement(rawEvalResult)) {
+            is JsonObject -> parsed
+            else -> {
+                val inner = parsed.jsonPrimitive.contentOrNull ?: return@runCatching null
+                EdgeJson.parseToJsonElement(inner).jsonObject
+            }
+        }
+        transform(obj)
+    }.getOrNull()
+}
+
+internal fun parseCapturedEditorSelection(rawEvalResult: String?): AiEditorSelection? =
+    parseEvalJsonObject(rawEvalResult) { obj ->
+        EdgeJson.decodeFromJsonElement(AiEditorSelection.serializer(), obj)
+            .takeIf { it.markdown.isNotBlank() || it.text.isNotBlank() }
+    }
+
+internal fun parseApplyFromViewerSnapshot(rawEvalResult: String?): Pair<String, String>? =
+    parseEvalJsonObject(rawEvalResult) { obj ->
+        val applied = (obj["applied"] as? JsonPrimitive)?.booleanOrNull
+        if (applied == false) return@parseEvalJsonObject null
+        val md = (obj["md"] as? JsonPrimitive)?.contentOrNull ?: return@parseEvalJsonObject null
+        val json = (obj["json"] as? JsonPrimitive)?.contentOrNull ?: return@parseEvalJsonObject null
+        md to json
+    }
+
+internal enum class AskAiMenuSyncOp {
+    None,
+    Add,
+    Reveal,
+    Remove,
+}
+
+internal fun resolveAskAiMenuSyncOp(
+    canAskAi: Boolean,
+    itemExists: Boolean,
+    itemVisible: Boolean = true,
+    itemEnabled: Boolean = true,
+): AskAiMenuSyncOp = when {
+    canAskAi && !itemExists -> AskAiMenuSyncOp.Add
+    canAskAi && (!itemVisible || !itemEnabled) -> AskAiMenuSyncOp.Reveal
+    !canAskAi && itemExists -> AskAiMenuSyncOp.Remove
+    else -> AskAiMenuSyncOp.None
+}
+
+internal fun buildConfigureOptionsJson(
+    mode: EditorContentSource.Mode,
+    dark: Boolean,
+    placeholder: String,
+): JsonObject = JsonObject(
+    mapOf(
+        "mode" to JsonPrimitive(mode.wire),
+        "locale" to JsonPrimitive("zh-CN"),
+        "theme" to JsonPrimitive(if (dark) "dark" else "light"),
+        "placeholder" to JsonPrimitive(placeholder),
+    ),
 )
 
 /**
@@ -66,12 +152,18 @@ class NoteEditorView(
         fun onResourcePress(targetJson: String) {}
         fun onSearchResult(count: Int, index: Int) {}
         fun onImageExportEvent(type: String, payload: JsonObject) {}
+        fun onSelectionStateChanged(state: EditorSelectionState) {}
+        fun onAskAiSelection() {}
         fun onError(message: String) {}
     }
 
     var listener: Listener? = null
+    var canAskAiSelection: () -> Boolean = { true }
     var isReady = false
         private set
+
+    private data class LatchedSelection(val selection: AiEditorSelection, val capturedAtMs: Long)
+    private var latchedActionModeSelection: LatchedSelection? = null
 
     private val main = Handler(Looper.getMainLooper())
     private val assetLoader = WebViewAssetLoader.Builder()
@@ -138,6 +230,7 @@ class NoteEditorView(
             )
             "imageExportChunk", "imageExportComplete", "imageExportError" ->
                 listener?.onImageExportEvent(str("type"), body)
+            "selectionState" -> listener?.onSelectionStateChanged(parseEditorSelectionState(body))
             "error" -> {
                 Log.w(TAG, "editor error: ${str("message")}")
                 listener?.onError(str("message"))
@@ -161,19 +254,61 @@ class NoteEditorView(
     // Native → editor
 
     fun configure(mode: EditorContentSource.Mode, dark: Boolean, placeholder: String) {
-        val options = JsonObject(
-            mapOf(
-                "mode" to kotlinx.serialization.json.JsonPrimitive(mode.wire),
-                "locale" to kotlinx.serialization.json.JsonPrimitive("zh-CN"),
-                "theme" to kotlinx.serialization.json.JsonPrimitive(if (dark) "dark" else "light"),
-                "placeholder" to kotlinx.serialization.json.JsonPrimitive(placeholder),
-            ),
-        )
+        latchedActionModeSelection = null
+        val options = buildConfigureOptionsJson(mode, dark, placeholder)
         evaluateJavascript("window.EdgeEverEditor&&window.EdgeEverEditor.configure($options);", null)
     }
 
     fun setContent(decision: EditorContentSource.Decision) {
+        latchedActionModeSelection = null
         callWithText(if (decision.useJson) "setDocumentFromJSON" else "setMarkdown", decision.payload)
+    }
+
+    /**
+     * Switches to editor mode and pushes [decision] while preserving the viewer scroll position
+     * and placing the caret at the tapped/double-tapped anchor or top of the visible viewport
+     * (unless [isNewEmptyNote] is true, in which case caret starts at offset 0).
+     */
+    fun enterEditorPreservingPosition(
+        decision: EditorContentSource.Decision,
+        dark: Boolean,
+        placeholder: String,
+        isNewEmptyNote: Boolean,
+    ) {
+        latchedActionModeSelection = null
+        val optsB64 = buildConfigureOptionsJson(EditorContentSource.Mode.Editor, dark, placeholder)
+            .toString()
+            .toBase64()
+        val payloadB64 = decision.payload.toBase64()
+        val setFn = if (decision.useJson) "setDocumentFromJSON" else "setMarkdown"
+        val js = """
+            (function(){
+              function dec(b64){
+                var bin = atob(b64);
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                return new TextDecoder('utf-8').decode(bytes);
+              }
+              try {
+                var ed = window.EdgeEverEditor;
+                if (!ed) return false;
+                var editorEl = document.getElementById('editor');
+                var prevScrollTop = editorEl ? (editorEl.scrollTop || 0) : 0;
+                var opts = JSON.parse(dec('$optsB64'));
+                var payload = dec('$payloadB64');
+                if (typeof ed.configure === 'function') ed.configure(opts);
+                if (typeof ed.$setFn === 'function') ed.$setFn(payload);
+                if (typeof window.__edgenotesPlaceCaretAtAnchorOrViewport === 'function') {
+                  window.__edgenotesPlaceCaretAtAnchorOrViewport(prevScrollTop, $isNewEmptyNote);
+                }
+                return true;
+              } catch (e) {
+                try { window.webkit.messageHandlers.edgeever.postMessage({ type: 'error', message: String(e) }); } catch (_) {}
+                return false;
+              }
+            })();
+        """.trimIndent()
+        evaluateJavascript(js, null)
     }
 
     fun focusEnd() = evaluateJavascript("window.EdgeEverEditor&&window.EdgeEverEditor.focusEnd&&window.EdgeEverEditor.focusEnd();", null)
@@ -371,26 +506,20 @@ class NoteEditorView(
         }
     }
 
-    /** Captures the non-empty editor selection and keeps its range in the JS runtime. */
+    /** Captures the non-empty editor selection (or viewer DOM fallback) and keeps its range in the JS runtime. */
     suspend fun captureSelection(): AiEditorSelection? = suspendCancellableCoroutine { cont ->
+        val latched = latchedActionModeSelection
+        latchedActionModeSelection = null
+        if (latched != null && System.currentTimeMillis() - latched.capturedAtMs <= LATCHED_SELECTION_TTL_MS) {
+            cont.resume(latched.selection)
+            return@suspendCancellableCoroutine
+        }
         if (!isReady) {
             cont.resume(null)
             return@suspendCancellableCoroutine
         }
-        val js = "window.EdgeEverEditor && window.EdgeEverEditor.captureSelection ? window.EdgeEverEditor.captureSelection() : null;"
-        evaluateJavascript(js) { value ->
-            val selection = runCatching {
-                val parsed = EdgeJson.parseToJsonElement(value)
-                val sel = when (parsed) {
-                    is JsonObject -> EdgeJson.decodeFromJsonElement(AiEditorSelection.serializer(), parsed)
-                    else -> {
-                        val inner = parsed.jsonPrimitive.contentOrNull ?: return@runCatching null
-                        EdgeJson.decodeFromString(AiEditorSelection.serializer(), inner)
-                    }
-                }
-                sel.takeIf { it.markdown.isNotBlank() || it.text.isNotBlank() }
-            }.getOrNull()
-            if (cont.isActive) cont.resume(selection)
+        evaluateJavascript(CAPTURE_SELECTION_JS) { value ->
+            if (cont.isActive) cont.resume(parseCapturedEditorSelection(value))
         }
     }
 
@@ -400,7 +529,7 @@ class NoteEditorView(
             cont.resume(false)
             return@suspendCancellableCoroutine
         }
-        val markdownB64 = Base64.encodeToString(markdown.toByteArray(), Base64.NO_WRAP)
+        val markdownB64 = markdown.toBase64()
         val modeValue = if (append) "append" else "replace"
         val js = """
             (function(){
@@ -422,6 +551,86 @@ class NoteEditorView(
         }
     }
 
+    /**
+     * Temporarily switches TipTap in-place from viewer to editor to apply a previously captured
+     * selection draft without losing `pendingAiSelection` or `documentFingerprint`, then restores
+     * viewer mode, blurs `.ProseMirror`, and restores `scrollTop` across current frame and double-rAF.
+     */
+    suspend fun applySelectionDraftFromViewer(
+        markdown: String,
+        append: Boolean,
+        dark: Boolean,
+    ): Pair<String, String>? = suspendCancellableCoroutine { cont ->
+        if (!isReady || markdown.isBlank()) {
+            cont.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        val markdownB64 = markdown.toBase64()
+        val modeValue = if (append) "append" else "replace"
+        val themeName = if (dark) "dark" else "light"
+        val js = """
+            (function(){
+              function dec(b64){
+                var bin = atob(b64);
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                return new TextDecoder('utf-8').decode(bytes);
+              }
+              var ed = window.EdgeEverEditor;
+              if (!ed || typeof ed.configure !== 'function' || typeof ed.applySelectionDraft !== 'function') return null;
+              var editorEl = document.getElementById('editor');
+              var prevScrollTop = editorEl ? (editorEl.scrollTop || 0) : 0;
+              var applied = false;
+              var out = null;
+              try {
+                ed.configure({ mode: 'editor', locale: 'zh-CN', theme: '$themeName' });
+                var mdText = dec('$markdownB64');
+                applied = ed.applySelectionDraft(mdText, '$modeValue') === true;
+                if (applied) {
+                  out = JSON.stringify({
+                    applied: true,
+                    md: ed.getMarkdown(),
+                    json: ed.getDocument()
+                  });
+                }
+              } catch (_) {
+                out = null;
+              } finally {
+                try {
+                  ed.configure({ mode: 'viewer', locale: 'zh-CN', theme: '$themeName' });
+                } catch (_) {}
+                var restoreViewer = function () {
+                  try {
+                    var pm = (editorEl && editorEl.querySelector('.ProseMirror')) || document.querySelector('.ProseMirror');
+                    if (pm && typeof pm.blur === 'function') pm.blur();
+                    if (document.activeElement && pm && pm.contains(document.activeElement) && typeof document.activeElement.blur === 'function') {
+                      document.activeElement.blur();
+                    }
+                    if (applied) {
+                      var s = window.getSelection();
+                      if (s && s.rangeCount > 0) s.removeAllRanges();
+                    }
+                  } catch (_) {}
+                  try {
+                    if (editorEl) editorEl.scrollTop = prevScrollTop;
+                  } catch (_) {}
+                };
+                restoreViewer();
+                requestAnimationFrame(function () {
+                  restoreViewer();
+                  requestAnimationFrame(function () {
+                    restoreViewer();
+                  });
+                });
+              }
+              return out;
+            })();
+        """.trimIndent()
+        evaluateJavascript(js) { value ->
+            if (cont.isActive) cont.resume(parseApplyFromViewerSnapshot(value))
+        }
+    }
+
     /** Triggers one TipTap editor undo step (used to revert AI selection edits). */
     suspend fun undo(): Boolean = suspendCancellableCoroutine { cont ->
         if (!isReady) {
@@ -435,9 +644,131 @@ class NoteEditorView(
         }
     }
 
+    override fun startActionMode(callback: ActionMode.Callback?): ActionMode? =
+        super.startActionMode(callback?.let(::wrapActionModeCallback))
+
+    override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? =
+        super.startActionMode(callback?.let(::wrapActionModeCallback), type)
+
+    private interface WrappedAskAiCallback
+
+    private inner class AskAiCallbackDelegate(
+        private val delegate: ActionMode.Callback,
+    ) {
+        private var askAiTriggered = false
+
+        fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+            askAiTriggered = false
+            if (!delegate.onCreateActionMode(mode, menu)) return false
+            syncAskAiMenuItem(menu)
+            return true
+        }
+
+        fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+            val delegateChanged = delegate.onPrepareActionMode(mode, menu)
+            val askAiChanged = syncAskAiMenuItem(menu)
+            return delegateChanged || askAiChanged
+        }
+
+        fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean {
+            if (item?.itemId == MENU_ID_ASK_AI) {
+                if (!askAiTriggered) {
+                    askAiTriggered = true
+                    handleAskAiActionModeClick(mode)
+                }
+                return true
+            }
+            return delegate.onActionItemClicked(mode, item)
+        }
+
+        fun onDestroyActionMode(mode: ActionMode?) {
+            delegate.onDestroyActionMode(mode)
+        }
+    }
+
+    private fun handleAskAiActionModeClick(mode: ActionMode?) {
+        if (!isReady) {
+            listener?.onAskAiSelection()
+            mode?.finish()
+            return
+        }
+        var completed = false
+        val finishAndNotify: (AiEditorSelection?) -> Unit = { captured ->
+            if (!completed) {
+                completed = true
+                latchedActionModeSelection = captured?.let {
+                    LatchedSelection(it, System.currentTimeMillis())
+                }
+                listener?.onAskAiSelection()
+                mode?.finish()
+            }
+        }
+        val timeout = Runnable { finishAndNotify(null) }
+        main.postDelayed(timeout, ACTION_MODE_CAPTURE_TIMEOUT_MS)
+        evaluateJavascript(CAPTURE_SELECTION_JS) { value ->
+            main.removeCallbacks(timeout)
+            finishAndNotify(parseCapturedEditorSelection(value))
+        }
+    }
+
+    private fun syncAskAiMenuItem(menu: Menu?): Boolean {
+        if (menu == null) return false
+        val existing = menu.findItem(MENU_ID_ASK_AI)
+        return when (
+            resolveAskAiMenuSyncOp(
+                canAskAi = canAskAiSelection(),
+                itemExists = existing != null,
+                itemVisible = existing?.isVisible ?: false,
+                itemEnabled = existing?.isEnabled ?: false,
+            )
+        ) {
+            AskAiMenuSyncOp.Add -> {
+                menu.add(Menu.NONE, MENU_ID_ASK_AI, Menu.FIRST, ASK_AI_MENU_TITLE)
+                    .setShowAsActionFlags(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
+                true
+            }
+            AskAiMenuSyncOp.Reveal -> {
+                existing?.isVisible = true
+                existing?.isEnabled = true
+                true
+            }
+            AskAiMenuSyncOp.Remove -> {
+                menu.removeItem(MENU_ID_ASK_AI)
+                true
+            }
+            AskAiMenuSyncOp.None -> false
+        }
+    }
+
+    private fun wrapActionModeCallback(callback: ActionMode.Callback): ActionMode.Callback {
+        if (callback is WrappedAskAiCallback) return callback
+        val helper = AskAiCallbackDelegate(callback)
+        return if (callback is ActionMode.Callback2) {
+            object : ActionMode.Callback2(), WrappedAskAiCallback {
+                override fun onCreateActionMode(mode: ActionMode?, menu: Menu?) = helper.onCreateActionMode(mode, menu)
+                override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?) = helper.onPrepareActionMode(mode, menu)
+                override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?) = helper.onActionItemClicked(mode, item)
+                override fun onDestroyActionMode(mode: ActionMode?) = helper.onDestroyActionMode(mode)
+                override fun onGetContentRect(mode: ActionMode?, view: View?, outRect: Rect?) {
+                    callback.onGetContentRect(mode, view, outRect)
+                }
+            }
+        } else {
+            object : ActionMode.Callback, WrappedAskAiCallback {
+                override fun onCreateActionMode(mode: ActionMode?, menu: Menu?) = helper.onCreateActionMode(mode, menu)
+                override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?) = helper.onPrepareActionMode(mode, menu)
+                override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?) = helper.onActionItemClicked(mode, item)
+                override fun onDestroyActionMode(mode: ActionMode?) = helper.onDestroyActionMode(mode)
+            }
+        }
+    }
+
+    private fun String.toBase64(): String =
+        Base64.encodeToString(toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+
     /** Calls `EdgeEverEditor.<fn>(text)`, passing the text as base64 so no escaping can break the script. */
     private fun callWithText(fn: String, text: String) {
-        val b64 = Base64.encodeToString(text.toByteArray(), Base64.NO_WRAP)
+        val b64 = text.toBase64()
         val js = """
             (function(){
               try {
@@ -513,6 +844,7 @@ class NoteEditorView(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        latchedActionModeSelection = null
         listener = null
     }
 
@@ -526,6 +858,13 @@ class NoteEditorView(
         private const val WENKAI_PATH = "/edgenotes-font/LXGWWenKai-Regular.ttf"
         private const val BRIDGE_NAME = "EdgeNotesBridge"
         private const val HEAD_SCAN_BYTES = 4096
+        internal const val MENU_ID_ASK_AI = 0x454E4149
+        private const val ASK_AI_MENU_TITLE = "询问 AI"
+        private const val ACTION_MODE_CAPTURE_TIMEOUT_MS = 500L
+        private const val LATCHED_SELECTION_TTL_MS = 2000L
+
+        private const val CAPTURE_SELECTION_JS =
+            "(function(){try{var s=(window.EdgeEverEditor&&typeof window.EdgeEverEditor.captureSelection==='function')?window.EdgeEverEditor.captureSelection():null;if(s)return s;return (typeof window.__edgenotesCaptureDomSelectionFallback==='function')?window.__edgenotesCaptureDomSelectionFallback():null;}catch(_){return null;}})();"
 
         private val SHIM = """
             <script>
@@ -534,6 +873,237 @@ class NoteEditorView(
                 try { window.$BRIDGE_NAME.postMessage(JSON.stringify(message)); } catch (e) {}
               }
               window.webkit = { messageHandlers: { edgeever: { postMessage: send } } };
+
+              function getEditorEl() {
+                return document.getElementById('editor');
+              }
+
+              function getPmEl() {
+                var editorEl = getEditorEl();
+                return (editorEl && editorEl.querySelector('.ProseMirror')) || document.querySelector('.ProseMirror');
+              }
+
+              function isExcludedTarget(el) {
+                return !!(el && el.closest && el.closest('a, button, img, input, textarea, select, .edgeever-image-node, #toolbar'));
+              }
+
+              function isInsideNonEditable(node) {
+                var el = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
+                return !!(el && el.closest && el.closest('[contenteditable="false"], .edgeever-image-node, .edgeever-x6-diagram'));
+              }
+
+              function recordAnchor(e) {
+                try {
+                  var editorEl = getEditorEl();
+                  if (!editorEl) return;
+                  var target = e.target && e.target.nodeType === 1 ? e.target : (e.target ? e.target.parentElement : null);
+                  if (!target || !editorEl.contains(target)) return;
+                  if (isExcludedTarget(target)) return;
+                  if (typeof e.clientX !== 'number' || typeof e.clientY !== 'number') return;
+                  var editorRect = editorEl.getBoundingClientRect ? editorEl.getBoundingClientRect() : null;
+                  window.__edgenotesAnchor = {
+                    x: e.clientX,
+                    y: e.clientY,
+                    editorTop: editorRect ? editorRect.top : 0,
+                    scrollTop: editorEl.scrollTop || 0,
+                    ts: Date.now()
+                  };
+                } catch (_) {}
+              }
+
+              document.addEventListener('pointerup', recordAnchor, true);
+              document.addEventListener('dblclick', recordAnchor, true);
+
+              function caretRangeAtPoint(pm, x, y) {
+                try {
+                  var range = null;
+                  if (typeof document.caretRangeFromPoint === 'function') {
+                    range = document.caretRangeFromPoint(x, y);
+                  } else if (typeof document.caretPositionFromPoint === 'function') {
+                    var pos = document.caretPositionFromPoint(x, y);
+                    if (pos && pos.offsetNode) {
+                      range = document.createRange();
+                      range.setStart(pos.offsetNode, pos.offset);
+                      range.collapse(true);
+                    }
+                  }
+                  if (!range || !pm.contains(range.startContainer) || isInsideNonEditable(range.startContainer)) {
+                    return null;
+                  }
+                  if (!range.collapsed) range.collapse(true);
+                  return range;
+                } catch (_) {
+                  return null;
+                }
+              }
+
+              function firstVisibleTextRange(pm, viewportTop) {
+                try {
+                  var walker = document.createTreeWalker(pm, NodeFilter.SHOW_TEXT, null);
+                  var firstNonEmpty = null;
+                  var node;
+                  while ((node = walker.nextNode())) {
+                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
+                    if (isInsideNonEditable(node)) continue;
+                    if (!firstNonEmpty) firstNonEmpty = node;
+                    var probe = document.createRange();
+                    probe.selectNodeContents(node);
+                    var rect = probe.getBoundingClientRect();
+                    if (rect && rect.height > 0 && rect.bottom >= viewportTop) {
+                      var r = document.createRange();
+                      r.setStart(node, 0);
+                      r.collapse(true);
+                      return r;
+                    }
+                  }
+                  if (firstNonEmpty) {
+                    var fallback = document.createRange();
+                    fallback.setStart(firstNonEmpty, 0);
+                    fallback.collapse(true);
+                    return fallback;
+                  }
+                } catch (_) {}
+                return null;
+              }
+
+              window.__edgenotesPlaceCaretAtAnchorOrViewport = function (prevScrollTop, isNewEmpty) {
+                var targetScroll = isNewEmpty ? 0 : (Number.isFinite(prevScrollTop) ? prevScrollTop : 0);
+                var editorEl = getEditorEl();
+                if (editorEl) editorEl.scrollTop = targetScroll;
+                requestAnimationFrame(function () {
+                  var ed1 = getEditorEl();
+                  if (ed1) ed1.scrollTop = targetScroll;
+                  requestAnimationFrame(function () {
+                    try {
+                      var ed2 = getEditorEl();
+                      if (ed2) ed2.scrollTop = targetScroll;
+                      var pm = getPmEl();
+                      if (!pm) return;
+                      var sel = window.getSelection();
+                      var range = null;
+
+                      if (isNewEmpty) {
+                        window.__edgenotesAnchor = null;
+                        range = document.createRange();
+                        range.setStart(pm.firstElementChild || pm, 0);
+                        range.collapse(true);
+                      } else {
+                        var anchor = window.__edgenotesAnchor;
+                        window.__edgenotesAnchor = null;
+                        var rect = ed2 ? ed2.getBoundingClientRect() : pm.getBoundingClientRect();
+                        if (
+                          anchor &&
+                          typeof anchor.x === 'number' &&
+                          typeof anchor.y === 'number' &&
+                          (Date.now() - anchor.ts <= 5000) &&
+                          Math.abs((anchor.scrollTop || 0) - targetScroll) < 80
+                        ) {
+                          var deltaTop = rect ? (rect.top - (typeof anchor.editorTop === 'number' ? anchor.editorTop : 0)) : 0;
+                          var shiftedY = anchor.y + deltaTop;
+                          var clampedY = rect && rect.height > 16
+                            ? Math.max(rect.top + 8, Math.min(rect.bottom - 8, shiftedY))
+                            : shiftedY;
+                          range = caretRangeAtPoint(pm, anchor.x, clampedY);
+                        }
+                        if (!range && rect) {
+                          var px = Math.min(rect.right - 8, rect.left + 28);
+                          var ys = [
+                            rect.top + 36,
+                            rect.top + 72,
+                            rect.top + 120,
+                            rect.top + rect.height * 0.35
+                          ];
+                          var fallbackPmRange = null;
+                          for (var i = 0; i < ys.length; i++) {
+                            var py = ys[i];
+                            if (py >= rect.top && py <= rect.bottom) {
+                              var candidate = caretRangeAtPoint(pm, px, py);
+                              if (candidate) {
+                                if (candidate.startContainer !== pm) {
+                                  range = candidate;
+                                  break;
+                                }
+                                if (!fallbackPmRange) fallbackPmRange = candidate;
+                              }
+                            }
+                          }
+                          if (!range) range = fallbackPmRange;
+                        }
+                        if (!range) {
+                          range = firstVisibleTextRange(pm, rect ? rect.top : 0);
+                        }
+                        if (!range) {
+                          range = document.createRange();
+                          range.setStart(pm.firstElementChild || pm, 0);
+                          range.collapse(true);
+                        }
+                      }
+
+                      if (document.activeElement !== pm && typeof pm.focus === 'function') {
+                        pm.focus({ preventScroll: true });
+                      }
+                      if (range && sel) {
+                        sel.removeAllRanges();
+                        sel.addRange(range);
+                      }
+                      if (typeof pm.focus === 'function') {
+                        pm.focus({ preventScroll: true });
+                      }
+                      if (ed2) ed2.scrollTop = targetScroll;
+                    } catch (_) {}
+                  });
+                });
+              };
+
+              var selTimer = null;
+              var lastHasSelection = false;
+              var lastCharCount = 0;
+
+              function emitSelectionState() {
+                selTimer = null;
+                var hasSelection = false;
+                var charCount = 0;
+                try {
+                  var pm = getPmEl();
+                  var sel = window.getSelection();
+                  if (pm && !pm.hidden && sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+                    var range = sel.getRangeAt(0);
+                    if (!range.collapsed && pm.contains(range.commonAncestorContainer)) {
+                      var normalized = (sel.toString() || '').replace(/\s+/g, ' ').trim();
+                      charCount = normalized.length;
+                      hasSelection = charCount > 0;
+                    }
+                  }
+                } catch (_) {
+                  hasSelection = false;
+                  charCount = 0;
+                }
+                if (hasSelection !== lastHasSelection || charCount !== lastCharCount) {
+                  lastHasSelection = hasSelection;
+                  lastCharCount = charCount;
+                  send({ type: 'selectionState', hasSelection: hasSelection, charCount: charCount });
+                }
+              }
+
+              document.addEventListener('selectionchange', function () {
+                if (selTimer) clearTimeout(selTimer);
+                selTimer = setTimeout(emitSelectionState, 80);
+              });
+
+              window.__edgenotesCaptureDomSelectionFallback = function () {
+                try {
+                  var pm = getPmEl();
+                  var sel = window.getSelection();
+                  if (!pm || pm.hidden || !sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+                  var range = sel.getRangeAt(0);
+                  if (range.collapsed || !pm.contains(range.commonAncestorContainer)) return null;
+                  var txt = (sel.toString() || '').trim();
+                  if (!txt) return null;
+                  return JSON.stringify({ from: -1, to: -1, markdown: txt, text: txt });
+                } catch (_) {
+                  return null;
+                }
+              };
             })();
             </script>
         """.trimIndent()

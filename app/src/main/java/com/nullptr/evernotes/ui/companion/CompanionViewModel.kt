@@ -130,14 +130,18 @@ class CompanionViewModel(
         get() = allTurns.filter { it.threadId == activeThreadId }.sortedBy { it.createdAt }
 
     init {
-        if (!initialFocusMemoId.isNullOrBlank()) {
-            loadFocusMemo(initialFocusMemoId)
+        if (shouldSkipLoad(session)) {
+            loading = false
+        } else {
+            if (!initialFocusMemoId.isNullOrBlank()) {
+                loadFocusMemo(initialFocusMemoId)
+            }
+            reload()
         }
-        reload()
     }
 
     private fun loadFocusMemo(memoId: String) {
-        val s = session ?: return
+        val s = session?.takeUnless { shouldSkipLoad(it) } ?: return
         viewModelScope.launch {
             val memo = container.notes.resolveMemo(s.scope, memoId) ?: return@launch
             val nbName = container.notes.notebooks(s.scope).first()
@@ -159,7 +163,11 @@ class CompanionViewModel(
     }
 
     fun reload(keepActiveThread: Boolean = false) {
-        val s = session ?: return
+        val s = session
+        if (s == null || shouldSkipLoad(s)) {
+            loading = false
+            return
+        }
         viewModelScope.launch {
             loading = true
             error = null
@@ -196,7 +204,7 @@ class CompanionViewModel(
     }
 
     fun sendMessage(rawMessage: String) {
-        val s = session ?: return
+        val s = session?.takeUnless { shouldSkipLoad(it) } ?: return
         val msg = rawMessage.trim()
         if (msg.isEmpty() || streamJob != null) return
 
@@ -237,7 +245,7 @@ class CompanionViewModel(
     }
 
     fun resumeTurn(turn: CompanionTurn, answers: List<CompanionAnswer>?) {
-        val s = session ?: return
+        val s = session?.takeUnless { shouldSkipLoad(it) } ?: return
         if (streamJob != null) return
         error = null
         resetStreamingState(userMessage = null)
@@ -254,7 +262,7 @@ class CompanionViewModel(
     }
 
     private suspend fun collectStream(flow: kotlinx.coroutines.flow.Flow<CompanionStreamEvent>) {
-        val s = session
+        val s = session?.takeUnless { shouldSkipLoad(it) }
         try {
             flow.collect { event ->
                 when (event) {
@@ -315,7 +323,7 @@ class CompanionViewModel(
     }
 
     fun clearHistory() {
-        val s = session ?: return
+        val s = session?.takeUnless { shouldSkipLoad(it) } ?: return
         stopStreaming()
         viewModelScope.launch {
             runCatching { container.companion.clearHistory(s) }
@@ -330,7 +338,7 @@ class CompanionViewModel(
     }
 
     fun saveMemory(content: String) {
-        val s = session ?: return
+        val s = session?.takeUnless { shouldSkipLoad(it) } ?: return
         val clean = content.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
@@ -344,7 +352,7 @@ class CompanionViewModel(
     }
 
     fun deleteMemory(memory: CompanionMemory) {
-        val s = session ?: return
+        val s = session?.takeUnless { shouldSkipLoad(it) } ?: return
         viewModelScope.launch {
             runCatching { container.companion.deleteMemory(s, memory.id, memory.version) }
                 .onSuccess { memories = memories.filterNot { it.id == memory.id } }
@@ -353,7 +361,7 @@ class CompanionViewModel(
     }
 
     fun applyAction(action: CompanionAction) {
-        val s = session ?: return
+        val s = session?.takeUnless { shouldSkipLoad(it) } ?: return
         viewModelScope.launch {
             runCatching { container.companion.applyAction(s, action.id) }
                 .onSuccess { updated ->
@@ -365,7 +373,7 @@ class CompanionViewModel(
     }
 
     fun dismissAction(action: CompanionAction) {
-        val s = session ?: return
+        val s = session?.takeUnless { shouldSkipLoad(it) } ?: return
         viewModelScope.launch {
             runCatching { container.companion.dismissAction(s, action.id) }
                 .onSuccess { updated -> actions = actions.map { if (it.id == updated.id) updated else it } }
@@ -375,5 +383,9 @@ class CompanionViewModel(
 
     override fun onCleared() {
         streamJob?.cancel()
+    }
+
+    companion object {
+        internal fun shouldSkipLoad(session: Session?): Boolean = session == null || session.isLocal
     }
 }

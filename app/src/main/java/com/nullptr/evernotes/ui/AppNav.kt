@@ -14,6 +14,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.nullptr.evernotes.AppContainer
+import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.ui.companion.CompanionScreen
 import com.nullptr.evernotes.ui.companion.CompanionViewModel
 import com.nullptr.evernotes.ui.home.HomeScreen
@@ -31,6 +32,9 @@ import kotlinx.serialization.Serializable
 object LoginRoute
 
 @Serializable
+object CloudLoginRoute
+
+@Serializable
 object HomeRoute
 
 @Serializable
@@ -42,23 +46,35 @@ object SettingsRoute
 @Serializable
 data class CompanionRoute(val focusMemoId: String? = null)
 
+internal fun resolveScopeTransitionTarget(shownScope: String?, activeScope: String?): Any? {
+    if (activeScope == shownScope) return null
+    return if (activeScope != null) HomeRoute else LoginRoute
+}
+
+internal fun shouldBlockCompanionRoute(session: Session?): Boolean = session?.isLocal == true
+
 @Composable
 fun AppNav(container: AppContainer, nav: NavHostController = rememberNavController()) {
     val session by container.sessions.session.collectAsState()
-    val signedIn = session != null
+    val activeScope = session?.scope
 
-    // Session changes (login, logout, expiry) reset the back stack.
-    var shownSignedIn by remember { mutableStateOf(signedIn) }
-    LaunchedEffect(signedIn) {
-        if (signedIn == shownSignedIn) return@LaunchedEffect
-        shownSignedIn = signedIn
-        val target: Any = if (signedIn) HomeRoute else LoginRoute
+    // Session or workspace scope changes (login, logout, expiry, mode switch) reset the back stack.
+    var shownScope by remember { mutableStateOf(activeScope) }
+    LaunchedEffect(activeScope) {
+        val target = resolveScopeTransitionTarget(shownScope, activeScope) ?: return@LaunchedEffect
+        shownScope = activeScope
         nav.navigate(target) { popUpTo(nav.graph.id) { inclusive = true } }
     }
 
-    NavHost(navController = nav, startDestination = if (signedIn) HomeRoute else LoginRoute) {
+    NavHost(navController = nav, startDestination = if (activeScope != null) HomeRoute else LoginRoute) {
         composable<LoginRoute> {
             LoginScreen(viewModel { LoginViewModel(container) })
+        }
+        composable<CloudLoginRoute> {
+            LoginScreen(
+                vm = viewModel { LoginViewModel(container, directCloudLogin = true) },
+                onNavigateBack = { nav.popBackStack() },
+            )
         }
         composable<HomeRoute> {
             HomeScreen(
@@ -79,9 +95,17 @@ fun AppNav(container: AppContainer, nav: NavHostController = rememberNavControll
             )
         }
         composable<SettingsRoute> {
-            SettingsScreen(viewModel { SettingsViewModel(container) }, onBack = { nav.popBackStack() })
+            SettingsScreen(
+                vm = viewModel { SettingsViewModel(container) },
+                onBack = { nav.popBackStack() },
+                onConnectCloud = { nav.navigate(CloudLoginRoute) { launchSingleTop = true } },
+            )
         }
         composable<CompanionRoute> { entry ->
+            if (shouldBlockCompanionRoute(session) || shouldBlockCompanionRoute(container.sessions.session.value)) {
+                LaunchedEffect(Unit) { nav.popBackStack() }
+                return@composable
+            }
             val route = entry.toRoute<CompanionRoute>()
             CompanionScreen(
                 vm = viewModel { CompanionViewModel(container, route.focusMemoId) },

@@ -60,6 +60,7 @@ import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.BuildConfig
 import com.nullptr.evernotes.data.DefaultEditorMode
 import com.nullptr.evernotes.data.db.OutboxEntity
+import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.createPayload
 import com.nullptr.evernotes.data.sync.updatePayload
 import com.nullptr.evernotes.ui.common.ConflictResolutionDialog
@@ -83,19 +84,45 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+internal data class SettingsSectionVisibility(
+    val showStorageModeCard: Boolean,
+    val showCloudAccountCard: Boolean,
+    val showSyncSection: Boolean,
+    val showAiAssistantSection: Boolean,
+    val showLogoutButton: Boolean,
+    val showCloudDialogs: Boolean,
+    val imageCompressionTitle: String,
+)
+
+internal fun resolveSettingsVisibility(session: Session?): SettingsSectionVisibility {
+    val isLocal = session?.isLocal == true
+    return SettingsSectionVisibility(
+        showStorageModeCard = isLocal,
+        showCloudAccountCard = !isLocal,
+        showSyncSection = !isLocal,
+        showAiAssistantSection = !isLocal,
+        showLogoutButton = !isLocal,
+        showCloudDialogs = session != null && !isLocal,
+        imageCompressionTitle = if (isLocal) "插入前压缩图片" else "上传前压缩图片",
+    )
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModel(val container: AppContainer) : ViewModel() {
     val session = container.sessions.session
     val sync = container.sync.state
 
-    val outbox = session.flatMapLatest { s -> if (s == null) flowOf(emptyList()) else container.notes.outboxItems(s.scope) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val outbox = session.flatMapLatest { s ->
+        if (s == null || s.isLocal) flowOf(emptyList()) else container.notes.outboxItems(s.scope)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val lastSyncedAt = session.flatMapLatest { s -> if (s == null) flowOf(null) else container.notes.lastSyncedAt(s.scope) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val lastSyncedAt = session.flatMapLatest { s ->
+        if (s == null || s.isLocal) flowOf(null) else container.notes.lastSyncedAt(s.scope)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val pendingResourceCount = session.flatMapLatest { s -> if (s == null) flowOf(0) else container.notes.pendingResourceCount(s.scope) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    val pendingResourceCount = session.flatMapLatest { s ->
+        if (s == null || s.isLocal) flowOf(0) else container.notes.pendingResourceCount(s.scope)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     val compressImages = container.uiPreferences.compressImages
     val themeMode = container.uiPreferences.themeMode
@@ -108,6 +135,7 @@ class SettingsViewModel(val container: AppContainer) : ViewModel() {
     fun selectDefaultEditorMode(mode: DefaultEditorMode) = container.uiPreferences.setDefaultEditorMode(mode)
 
     fun syncNow() {
+        if (session.value?.isLocal != false) return
         viewModelScope.launch { container.sync.syncNow(force = true) }
     }
 
@@ -129,8 +157,23 @@ class SettingsViewModel(val container: AppContainer) : ViewModel() {
 
     fun discard(item: OutboxEntity) {
         val s = session.value ?: return
+        if (s.isLocal) return
         viewModelScope.launch {
             runCatching { container.notes.discardOutboxItem(s, item) }
+        }
+    }
+
+    private var switchingToLocal = false
+
+    fun switchToLocalMode() {
+        if (switchingToLocal || session.value?.isLocal == true) return
+        switchingToLocal = true
+        viewModelScope.launch {
+            try {
+                container.auth.enterLocalMode()
+            } finally {
+                switchingToLocal = false
+            }
         }
     }
 
@@ -144,14 +187,16 @@ class SettingsViewModel(val container: AppContainer) : ViewModel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: () -> Unit) {
     val session by vm.session.collectAsState()
     val sync by vm.sync.collectAsState()
     val outbox by vm.outbox.collectAsState()
     val lastSynced by vm.lastSyncedAt.collectAsState()
     val pendingResources by vm.pendingResourceCount.collectAsState()
     val compressImages by vm.compressImages.collectAsState()
+    val visibility = resolveSettingsVisibility(session)
     var confirmLogout by remember { mutableStateOf(false) }
+    var confirmSwitchLocal by remember { mutableStateOf(false) }
     var conflictTarget by remember { mutableStateOf<OutboxEntity?>(null) }
     var showPromptsManager by remember { mutableStateOf(false) }
     var showSkillsManager by remember { mutableStateOf(false) }
@@ -176,11 +221,38 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         ) {
             item {
-                Section("账户") {
-                    val user = session?.user
-                    Line("用户", user?.displayName?.let { "$it（${user.username}）" } ?: user?.username.orEmpty())
-                    Line("服务器", session?.baseUrl.orEmpty())
-                    Line("角色", when (user?.role) { "owner" -> "所有者"; "admin" -> "管理员"; else -> "成员" })
+                if (visibility.showStorageModeCard) {
+                    Section("存储模式") {
+                        Line("当前模式", "本地模式")
+                        Line("数据位置", "仅保存在本机")
+                        Text(
+                            "你的笔记、笔记本和附件均保存在本机；随时可以连接 Cloudflare 服务切换到云端工作区，本机数据不会丢失。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            onClick = onConnectCloud,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("连接 Cloudflare 服务")
+                        }
+                    }
+                } else {
+                    Section("账户") {
+                        val user = session?.user
+                        Line("用户", user?.displayName?.let { "$it（${user.username}）" } ?: user?.username.orEmpty())
+                        Line("服务器", session?.baseUrl.orEmpty())
+                        Line("角色", when (user?.role) { "owner" -> "所有者"; "admin" -> "管理员"; else -> "成员" })
+                        OutlinedButton(
+                            onClick = { confirmSwitchLocal = true },
+                            enabled = session != null,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("切换到本地模式")
+                        }
+                    }
                 }
             }
             item {
@@ -230,30 +302,32 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     }
                 }
             }
-            item {
-                Section("同步") {
-                    Line("上次同步", lastSynced?.let { formatRelative(it) } ?: "尚未同步")
-                    Line("待上传", if (outbox.isEmpty()) "无" else "${outbox.size} 条")
-                    if (pendingResources > 0) Line("待上传附件", "$pendingResources 个")
-                    sync.lastError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                    Button(
-                        onClick = vm::syncNow,
-                        enabled = !sync.running,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (sync.running) "同步中…" else "立即同步")
+            if (visibility.showSyncSection) {
+                item {
+                    Section("同步") {
+                        Line("上次同步", lastSynced?.let { formatRelative(it) } ?: "尚未同步")
+                        Line("待上传", if (outbox.isEmpty()) "无" else "${outbox.size} 条")
+                        if (pendingResources > 0) Line("待上传附件", "$pendingResources 个")
+                        sync.lastError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                        Button(
+                            onClick = vm::syncNow,
+                            enabled = !sync.running,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (sync.running) "同步中…" else "立即同步")
+                        }
                     }
                 }
-            }
-            if (outbox.isNotEmpty()) {
-                item { Text("未同步的修改", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp)) }
-                items(outbox, key = { it.id }) { item ->
-                    OutboxRow(
-                        item = item,
-                        onResolveConflict = { conflictTarget = item },
-                        onDiscard = { vm.discard(item) },
-                    )
+                if (outbox.isNotEmpty()) {
+                    item { Text("未同步的修改", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp)) }
+                    items(outbox, key = { it.id }) { item ->
+                        OutboxRow(
+                            item = item,
+                            onResolveConflict = { conflictTarget = item },
+                            onDiscard = { vm.discard(item) },
+                        )
+                    }
                 }
             }
             item {
@@ -285,7 +359,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("上传前压缩图片", style = MaterialTheme.typography.bodyLarge)
+                            Text(visibility.imageCompressionTitle, style = MaterialTheme.typography.bodyLarge)
                             Text(
                                 "长边限制 2560px 并转为 WebP，节省流量和空间（GIF 和 SVG 保持原样）",
                                 style = MaterialTheme.typography.bodySmall,
@@ -322,24 +396,26 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     )
                 }
             }
-            item {
-                Section("AI 助手") {
-                    Text(
-                        "管理笔记内 AI 快捷指令（自定义模板与默认模板同步自服务器）。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(
-                        enabled = session != null,
-                        onClick = { showPromptsManager = true },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("管理 AI 提示词模板") }
-                    OutlinedButton(
-                        onClick = { showSkillsManager = true },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("管理 AI 技能库 (Skills / SKILL.md)") }
+            if (visibility.showAiAssistantSection) {
+                item {
+                    Section("AI 助手") {
+                        Text(
+                            "管理笔记内 AI 快捷指令（自定义模板与默认模板同步自服务器）。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            enabled = session != null,
+                            onClick = { showPromptsManager = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("管理 AI 提示词模板") }
+                        OutlinedButton(
+                            onClick = { showSkillsManager = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("管理 AI 技能库 (Skills / SKILL.md)") }
+                    }
                 }
             }
             item {
@@ -353,19 +429,21 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     TextButton(onClick = { uri.openUri("https://github.com/tianma-if/edgeever") }) { Text("上游项目源码") }
                 }
             }
-            item {
-                OutlinedButton(
-                    onClick = { confirmLogout = true },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("退出登录", color = MaterialTheme.colorScheme.error)
+            if (visibility.showLogoutButton) {
+                item {
+                    OutlinedButton(
+                        onClick = { confirmLogout = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("退出登录", color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }
     }
 
-    if (confirmLogout) {
+    if (confirmLogout && visibility.showCloudDialogs) {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
             title = { Text("退出登录？") },
@@ -380,9 +458,27 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
         )
     }
 
+    if (confirmSwitchLocal && visibility.showCloudDialogs) {
+        AlertDialog(
+            onDismissRequest = { confirmSwitchLocal = false },
+            title = { Text("切换到本地模式？") },
+            text = {
+                Text("将退出当前云端会话并切换到纯本地工作区。云端本机缓存与未同步修改会保留，重新登录同一账号后继续同步。")
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmSwitchLocal = false; vm.switchToLocalMode() }) {
+                    Text("切换")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSwitchLocal = false }) { Text("取消") }
+            },
+        )
+    }
+
     val currentSession = session
     val activeConflict = conflictTarget
-    if (activeConflict != null && currentSession != null) {
+    if (activeConflict != null && currentSession != null && visibility.showCloudDialogs) {
         ConflictResolutionDialog(
             session = currentSession,
             item = activeConflict,
@@ -392,7 +488,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
         )
     }
 
-    if (showPromptsManager && currentSession != null) {
+    if (showPromptsManager && currentSession != null && visibility.showCloudDialogs) {
         AiPromptsManagerDialog(
             container = vm.container,
             session = currentSession,
@@ -400,7 +496,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
         )
     }
 
-    if (showSkillsManager) {
+    if (showSkillsManager && visibility.showCloudDialogs) {
         AiSkillsManagerDialog(
             store = vm.container.aiSkills,
             onDismiss = { showSkillsManager = false },

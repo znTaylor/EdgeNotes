@@ -18,6 +18,9 @@ class AuthRepository(
     private val sessions: SessionStore,
     private val anonymousClient: (String) -> ApiClient,
     private val clientFor: (Session) -> ApiClient,
+    private val ensureLocalWorkspace: suspend () -> Unit = {},
+    private val cancelBackgroundSync: () -> Unit = {},
+    private val clearRemoteCache: () -> Unit = {},
 ) {
     /** Checks that the URL is an EdgeEver instance before asking for credentials. */
     suspend fun checkInstance(baseUrl: String): String {
@@ -69,10 +72,27 @@ class AuthRepository(
         return session
     }
 
+    /** Switches to or initializes the on-device local workspace without contacting any remote server. */
+    suspend fun enterLocalMode(): Session {
+        val current = sessions.session.value
+        if (current != null && !current.isLocal) {
+            runCatching { clientFor(current).logout() }
+            clearRemoteCache()
+        }
+        cancelBackgroundSync()
+        ensureLocalWorkspace()
+        val localSession = Session.local()
+        sessions.save(localSession)
+        return localSession
+    }
+
     /** Revokes the server session (best effort) and forgets it locally. Local notes stay on the device. */
     suspend fun logout() {
         val session = sessions.session.value ?: return
-        runCatching { clientFor(session).logout() }
+        if (!session.isLocal) {
+            runCatching { clientFor(session).logout() }
+        }
         sessions.clear()
+        cancelBackgroundSync()
     }
 }

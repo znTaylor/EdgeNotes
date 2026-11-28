@@ -60,6 +60,10 @@ class SyncCoordinator(
 
     /** Coalesces bursts of edits into one sync shortly after the last one. */
     fun requestSync(delayMs: Long = 1500) {
+        if (shouldSkipSync(sessions.session.value)) {
+            debounced?.cancel()
+            return
+        }
         debounced?.cancel()
         debounced = appScope.launch {
             delay(delayMs)
@@ -74,6 +78,7 @@ class SyncCoordinator(
     suspend fun materializeMemo(memoId: String): String = mutex.withLock {
         if (!memoId.startsWith("local:")) return@withLock memoId
         val session = sessions.session.value ?: throw IOException("未登录")
+        if (session.isLocal) return@withLock memoId
         val scope = session.scope
         local.remoteIdFor(scope, memoId)?.let { return@withLock it }
 
@@ -103,7 +108,8 @@ class SyncCoordinator(
 
     /** Returns true when both push and pull completed without errors. */
     suspend fun syncNow(force: Boolean = false): Boolean = mutex.withLock {
-        val session = sessions.session.value ?: return@withLock false
+        val session = sessions.session.value
+        if (session == null || session.isLocal) return@withLock false
         val scope = session.scope
         val client = clientFor(session)
         _state.update { it.copy(running = true, lastError = null) }
@@ -143,8 +149,9 @@ class SyncCoordinator(
         }
     }
 
-    private companion object {
-        const val TAG = "SyncCoordinator"
+    internal companion object {
+        private const val TAG = "SyncCoordinator"
+        fun shouldSkipSync(session: Session?): Boolean = session == null || session.isLocal
     }
 }
 

@@ -16,7 +16,8 @@ import java.util.concurrent.TimeUnit
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val container = (applicationContext as EdgeNotesApp).container
-        if (container.sessions.session.value == null) return Result.success()
+        val session = container.sessions.session.value
+        if (session == null || session.isLocal) return Result.success()
         val ok = container.sync.syncNow(force = true)
         return if (ok || runAttemptCount >= MAX_ATTEMPTS) Result.success() else Result.retry()
     }

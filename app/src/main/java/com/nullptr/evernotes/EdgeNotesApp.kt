@@ -17,7 +17,9 @@ class EdgeNotesApp : Application() {
         // Sync whenever the app comes to the foreground.
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
-                if (container.sessions.session.value != null) container.sync.requestSync(delayMs = 300)
+                if (container.sessions.session.value?.isLocal == false) {
+                    container.sync.requestSync(delayMs = 300)
+                }
             }
         })
     }

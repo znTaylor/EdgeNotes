@@ -1,15 +1,18 @@
 package com.nullptr.evernotes.data.sync
 
 import androidx.room.withTransaction
+import com.nullptr.evernotes.data.LocalWorkspaceRules
 import com.nullptr.evernotes.data.api.EdgeJson
 import com.nullptr.evernotes.data.api.MemoDetail
 import com.nullptr.evernotes.data.api.Notebook
 import com.nullptr.evernotes.data.api.SyncChange
+import com.nullptr.evernotes.data.api.isInbox
 import com.nullptr.evernotes.data.db.AppDatabase
 import com.nullptr.evernotes.data.db.IdMappingEntity
 import com.nullptr.evernotes.data.db.MemoEntity
 import com.nullptr.evernotes.data.db.NotebookEntity
 import com.nullptr.evernotes.data.db.SyncMetaEntity
+import com.nullptr.evernotes.data.session.Session
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -109,26 +112,46 @@ class LocalStore(private val db: AppDatabase) {
     suspend fun getNotebooks(scope: String): List<Notebook> =
         notebooks.getAll(scope).map { it.toNotebook() }
 
+    suspend fun ensureLocalInbox(scope: String = Session.LOCAL_SCOPE): Notebook = db.withTransaction {
+        notebooks.getAll(scope).asSequence().map { it.toNotebook() }.firstOrNull { it.isInbox() }
+            ?: LocalWorkspaceRules.createInboxNotebook(EdgeTime.now()).also { inbox ->
+                notebooks.upsertAll(listOf(inbox.toEntity(scope)))
+            }
+    }
+
+    suspend fun getDeletedMemoIds(scope: String): List<String> = memos.getDeletedIds(scope)
+
+    suspend fun getActiveTaggedMemos(scope: String): List<MemoDetail> =
+        memos.getAllActiveTagged(scope).map { it.toDetail() }
+
+    suspend fun upsertMemos(scope: String, items: List<MemoDetail>) {
+        if (items.isEmpty()) return
+        db.withTransaction { memos.upsertAll(items.map { it.toEntity(scope) }) }
+    }
+
     suspend fun deleteAllDeletedMemos(scope: String) = memos.deleteAllDeleted(scope)
 
     /**
-     * Marks synced notes in [notebookIds] as trashed locally, drops never-synced `local:` drafts,
-     * and removes the notebooks from the local mirror. Returns all affected memo ids so callers
-     * can also clean up pending resource rows outside the database transaction.
+     * Marks synced notes in [notebookIds] as trashed locally, drops never-synced `local:` drafts
+     * unless [softDeleteLocalMemos] is true (local mode), and removes the notebooks from the local mirror.
+     * Returns all affected memo ids so callers can clean up pending resource rows if needed.
      */
     suspend fun markNotebookTreeTrashed(
         scope: String,
         notebookIds: List<String>,
         now: String,
+        softDeleteLocalMemos: Boolean = false,
     ): List<String> {
         if (notebookIds.isEmpty()) return emptyList()
         return db.withTransaction {
             val affected = memos.getActiveInNotebooks(scope, notebookIds)
             val trashedEntities = mutableListOf<MemoEntity>()
             for (entity in affected) {
-                outbox.deleteForMemo(scope, entity.id)
+                if (!softDeleteLocalMemos) {
+                    outbox.deleteForMemo(scope, entity.id)
+                }
                 val detail = entity.toDetail()
-                if (detail.id.startsWith("local:") || detail.contentHash.startsWith("local:")) {
+                if (!softDeleteLocalMemos && (detail.id.startsWith("local:") || detail.contentHash.startsWith("local:"))) {
                     memos.delete(scope, entity.id)
                 } else {
                     trashedEntities += detail.copy(

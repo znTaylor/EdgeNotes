@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -34,7 +35,7 @@ class ResourceCache(context: Context) {
 
     /** Resolves local pending resources first, falling back to remote/cached loading. */
     fun loadForWebView(
-        client: ApiClient,
+        client: ApiClient?,
         http: OkHttpClient,
         pendingResources: PendingResourceStore,
         scope: String,
@@ -48,9 +49,9 @@ class ResourceCache(context: Context) {
     }
 
     /** Runs on a WebView IO thread; blocking network is expected here. */
-    fun load(client: ApiClient, http: OkHttpClient, source: String): WebResourceResponse? {
-        val url = resolve(client, source) ?: return null
-        val sameOrigin = client.isSameOrigin(url)
+    fun load(client: ApiClient?, http: OkHttpClient, source: String): WebResourceResponse? {
+        val url = resolveUrlOrNull(client, source) ?: return null
+        val sameOrigin = client?.isSameOrigin(url) == true
         val cacheable = sameOrigin && url.encodedPath.startsWith("/api/")
         val key = sha256(url.toString())
         val file = File(dir, key)
@@ -60,8 +61,10 @@ class ResourceCache(context: Context) {
             val mime = mimeFile.takeIf { it.isFile }?.readText() ?: sniff(file.inputStream().use { it.readNBytes(256) })
             return WebResourceResponse(mime, null, file.inputStream())
         }
+        val request = client?.resourceRequest(url)
+            ?: Request.Builder().url(url).get().header("Accept", "*/*").build()
         return try {
-            http.newCall(client.resourceRequest(url)).execute().use { response ->
+            http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return null
                 val bytes = response.body.bytes()
                 val header = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
@@ -82,7 +85,7 @@ class ResourceCache(context: Context) {
 
     fun putCachedFromFile(client: ApiClient, relativeOrAbsolutePath: String, sourceFile: File, mimeType: String) {
         if (!sourceFile.isFile || sourceFile.length() !in 1L..MAX_INLINE_CACHE_BYTES) return
-        val url = resolve(client, relativeOrAbsolutePath) ?: return
+        val url = resolveUrlOrNull(client, relativeOrAbsolutePath) ?: return
         if (!client.isSameOrigin(url) || !url.encodedPath.startsWith("/api/")) return
         val key = sha256(url.toString())
         val file = File(dir, key)
@@ -103,10 +106,11 @@ class ResourceCache(context: Context) {
     }
 
     suspend fun resolveToFile(
-        client: ApiClient,
+        client: ApiClient?,
         pendingResources: PendingResourceStore,
         scope: String,
         source: String,
+        http: OkHttpClient? = null,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): Pair<File, String> = withContext(Dispatchers.IO) {
         val trimmed = source.trim()
@@ -119,15 +123,16 @@ class ResourceCache(context: Context) {
                 ?: throw IOException("本地附件不存在，可能已被删除")
             val remote = row.remoteUrl?.takeIf { it.isNotBlank() }
             if (remote != null) {
-                return@withContext resolveToFile(client, pendingResources, scope, remote, onProgress)
+                return@withContext resolveToFile(client, pendingResources, scope, remote, http, onProgress)
             }
             val localFile = pendingResources.fileFor(row)
             if (!localFile.isFile) throw IOException("本地附件文件已丢失")
             return@withContext localFile to row.mimeType
         }
 
-        val url = resolve(client, trimmed) ?: throw IOException("无效的资源地址")
-        val sameOrigin = client.isSameOrigin(url)
+        val url = resolveUrlOrNull(client, trimmed)
+            ?: throw IOException(if (client == null && trimmed.startsWith("/")) "本地模式无法访问云端资源" else "无效的资源地址")
+        val sameOrigin = client?.isSameOrigin(url) == true
         val cacheable = sameOrigin && url.encodedPath.startsWith("/api/")
         val key = sha256(url.toString())
         val cachedFile = File(dir, key)
@@ -140,12 +145,13 @@ class ResourceCache(context: Context) {
 
         sharedDir.mkdirs()
         val dlDest = File(sharedDir, "dl-$key")
-        val downloaded = client.downloadResourceToFile(url, dlDest, onProgress)
-        val resolvedMime = if (downloaded.mimeType == "application/octet-stream") {
-            sniff(downloaded.file.inputStream().use { it.readNBytes(256) })
+        val downloaded = if (client != null) {
+            client.downloadResourceToFile(url, dlDest, onProgress)
         } else {
-            downloaded.mimeType
+            val okHttp = http ?: throw IOException("无法加载远程资源")
+            downloadAnonymousToFile(okHttp, url, dlDest, onProgress)
         }
+        val resolvedMime = resolveMimeType(downloaded.mimeType, downloaded.file)
 
         if (cacheable && downloaded.byteSize <= MAX_DOWNLOAD_DISK_CACHE_BYTES) {
             dir.mkdirs()
@@ -224,35 +230,97 @@ class ResourceCache(context: Context) {
         return dest to mime
     }
 
-    private fun resolve(client: ApiClient, source: String): HttpUrl? {
-        val trimmed = source.trim()
-        return when {
-            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed.toHttpUrlOrNull()
-            trimmed.startsWith("/") -> client.baseUrl.resolve(trimmed)
-            else -> null
-        }
-    }
-
     private fun sha256(value: String) =
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
-
-    private fun sniff(bytes: ByteArray): String {
-        fun starts(vararg b: Int) = bytes.size >= b.size && b.indices.all { bytes[it] == b[it].toByte() }
-        val head = String(bytes.copyOf(minOf(bytes.size, 256))).trimStart().lowercase()
-        return when {
-            head.startsWith("<svg") || (head.startsWith("<?xml") && head.contains("<svg")) -> "image/svg+xml"
-            head.startsWith("%pdf-") -> "application/pdf"
-            starts(0x89, 0x50, 0x4E, 0x47) -> "image/png"
-            starts(0xFF, 0xD8, 0xFF) -> "image/jpeg"
-            starts(0x47, 0x49, 0x46, 0x38) -> "image/gif"
-            bytes.size >= 12 && starts(0x52, 0x49, 0x46, 0x46) &&
-                String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
-            else -> "application/octet-stream"
-        }
-    }
 
     companion object {
         private const val MAX_INLINE_CACHE_BYTES = 20L * 1024 * 1024
         private const val MAX_DOWNLOAD_DISK_CACHE_BYTES = 50L * 1024 * 1024
+        private const val STREAM_BUFFER_BYTES = 8192
+
+        fun resolveUrlOrNull(client: ApiClient?, source: String): HttpUrl? {
+            val trimmed = source.trim()
+            return when {
+                trimmed.startsWith("http://", ignoreCase = true) ||
+                    trimmed.startsWith("https://", ignoreCase = true) -> trimmed.toHttpUrlOrNull()
+                trimmed.startsWith("/") && client != null -> client.baseUrl.resolve(trimmed)
+                else -> null
+            }
+        }
+
+        internal fun downloadAnonymousToFile(
+            http: OkHttpClient,
+            url: HttpUrl,
+            destination: File,
+            onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        ): ApiClient.DownloadedResource {
+            destination.parentFile?.mkdirs()
+            val tempFile = File(destination.parentFile, "${destination.name}.tmp.${UUID.randomUUID()}")
+            val request = Request.Builder().url(url).get().header("Accept", "*/*").build()
+            try {
+                http.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IOException("资源加载失败 (HTTP ${response.code})")
+                    }
+                    val body = response.body
+                    val totalBytes = body.contentLength()
+                    val mimeType = response.header("Content-Type")
+                        ?.substringBefore(';')
+                        ?.trim()
+                        ?.lowercase()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "application/octet-stream"
+
+                    var downloaded = 0L
+                    val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                    body.byteStream().use { input ->
+                        tempFile.outputStream().use { output ->
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                onProgress(downloaded, totalBytes)
+                            }
+                        }
+                    }
+                    if (destination.exists()) destination.delete()
+                    if (!tempFile.renameTo(destination)) {
+                        tempFile.copyTo(destination, overwrite = true)
+                        tempFile.delete()
+                    }
+                    return ApiClient.DownloadedResource(
+                        file = destination,
+                        mimeType = mimeType,
+                        byteSize = downloaded,
+                    )
+                }
+            } catch (t: Throwable) {
+                tempFile.delete()
+                throw t
+            }
+        }
+
+        internal fun resolveMimeType(headerMime: String, file: File): String =
+            if (headerMime == "application/octet-stream") {
+                sniff(file.inputStream().use { it.readNBytes(256) })
+            } else {
+                headerMime
+            }
+
+        private fun sniff(bytes: ByteArray): String {
+            fun starts(vararg b: Int) = bytes.size >= b.size && b.indices.all { bytes[it] == b[it].toByte() }
+            val head = String(bytes.copyOf(minOf(bytes.size, 256))).trimStart().lowercase()
+            return when {
+                head.startsWith("<svg") || (head.startsWith("<?xml") && head.contains("<svg")) -> "image/svg+xml"
+                head.startsWith("%pdf-") -> "application/pdf"
+                starts(0x89, 0x50, 0x4E, 0x47) -> "image/png"
+                starts(0xFF, 0xD8, 0xFF) -> "image/jpeg"
+                starts(0x47, 0x49, 0x46, 0x38) -> "image/gif"
+                bytes.size >= 12 && starts(0x52, 0x49, 0x46, 0x46) &&
+                    String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
+                else -> "application/octet-stream"
+            }
+        }
     }
 }

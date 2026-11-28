@@ -57,6 +57,12 @@ interface MemoDao {
     @Query("SELECT * FROM memos WHERE scope = :scope AND is_deleted = 0 AND notebook_id IN (:notebookIds)")
     suspend fun getActiveInNotebooks(scope: String, notebookIds: List<String>): List<MemoEntity>
 
+    @Query("SELECT id FROM memos WHERE scope = :scope AND is_deleted = 1")
+    suspend fun getDeletedIds(scope: String): List<String>
+
+    @Query("SELECT * FROM memos WHERE scope = :scope AND is_deleted = 0 AND tags_text <> ''")
+    suspend fun getAllActiveTagged(scope: String): List<MemoEntity>
+
     @Query("SELECT notebook_id, COUNT(*) AS count FROM memos WHERE scope = :scope AND is_deleted = 0 GROUP BY notebook_id")
     fun observeCounts(scope: String): Flow<List<NotebookCount>>
 

@@ -88,12 +88,14 @@ class AppContainer(context: Context) {
     }
 
     private fun endSession(reason: String) {
-        if (sessions.session.value == null) return
+        val current = sessions.session.value
+        if (current == null || current.isLocal) return
         sessions.clear()
         _sessionEndedReason.value = reason
     }
 
-    fun clientFor(session: Session) = ApiClient(session.baseUrl, session.token, http, failureListener)
+    fun clientFor(session: Session): ApiClient = createCloudClient(session, http, failureListener)
+    fun clientOrNull(session: Session): ApiClient? = if (session.isLocal) null else clientFor(session)
     private fun anonymousClient(baseUrl: String) = ApiClient(baseUrl, null, http)
 
     val sync = SyncCoordinator(
@@ -108,7 +110,14 @@ class AppContainer(context: Context) {
     )
 
     val notes = NotesRepository(db, local, outbox, pendingResources, resourceCache, sync, ::clientFor)
-    val auth = AuthRepository(sessions, ::anonymousClient, ::clientFor)
+    val auth = AuthRepository(
+        sessions = sessions,
+        anonymousClient = ::anonymousClient,
+        clientFor = ::clientFor,
+        ensureLocalWorkspace = { notes.ensureLocalInbox() },
+        cancelBackgroundSync = { SyncWorker.cancel(appContext) },
+        clearRemoteCache = { resourceCache.clear() },
+    )
     val ai = AiService(http, ::clientFor)
     val aiSkills = com.nullptr.evernotes.data.ai.AiSkillsStore(appContext)
     val companion = CompanionService(http, ::clientFor) { sync.requestSync(300) }
@@ -118,10 +127,25 @@ class AppContainer(context: Context) {
         outbox.resetStaleSyncing()
         pendingResources.resetStaleUploading()
         ShareIntentParser.cleanupAllStale(appContext)
+        if (sessions.session.value?.isLocal == true) {
+            SyncWorker.cancel(appContext)
+            notes.ensureLocalInbox()
+        }
     }
 
     init {
         // Load the chosen note font now and whenever the setting changes.
         appScope.launch { noteFonts.selected.collect { runCatching { noteFonts.prepare() } } }
+    }
+
+    internal companion object {
+        fun createCloudClient(
+            session: Session,
+            http: OkHttpClient,
+            failureListener: SessionFailureListener? = null,
+        ): ApiClient {
+            check(!session.isLocal) { "本地模式不连接远程服务器" }
+            return ApiClient(session.baseUrl, session.token, http, failureListener)
+        }
     }
 }

@@ -133,6 +133,8 @@ class NotesRepository(
 
     fun pendingResourceCount(scope: String): Flow<Int> = pendingResources.observePendingCount(scope)
 
+    suspend fun ensureLocalInbox(): Notebook = local.ensureLocalInbox(Session.LOCAL_SCOPE)
+
     /** Creates an empty or prefilled note locally; it reaches the server on the next sync. */
     suspend fun createLocalMemo(
         scope: String,
@@ -159,6 +161,7 @@ class NotesRepository(
             contentHash = "local:$id",
         )
         local.upsertMemo(scope, memo)
+        if (Session.isLocalScope(scope)) return memo
         outbox.enqueueCreate(
             scope,
             MemoCreatePayload(
@@ -177,18 +180,19 @@ class NotesRepository(
         return memo
     }
 
-    /** Saves an edit to the mirror and queues it for upload. */
+    /** Saves an edit to the mirror and queues it for upload (cloud mode only). */
     suspend fun saveLocal(scope: String, memoId: String, title: String, markdown: String, contentJson: String?) {
         val current = local.resolveMemo(scope, memoId) ?: return
-        val uploadedMap = pendingResources.uploadedMap(scope)
-        val effectiveMarkdown = PendingResourceStore.rewriteUrls(markdown, uploadedMap)
+        val isLocal = Session.isLocalScope(scope)
+        val uploadedMap = if (isLocal) emptyMap() else pendingResources.uploadedMap(scope)
+        val effectiveMarkdown = if (uploadedMap.isEmpty()) markdown else PendingResourceStore.rewriteUrls(markdown, uploadedMap)
         val rawJson = contentJson
             ?: if (effectiveMarkdown == current.contentMarkdown && effectiveMarkdown.isNotBlank()) {
                 EdgeJson.encodeToString(JsonElement.serializer(), current.contentJson)
             } else {
                 null
             }
-        val payloadJson = rawJson?.let { PendingResourceStore.rewriteUrls(it, uploadedMap) }
+        val payloadJson = if (uploadedMap.isEmpty()) rawJson else rawJson?.let { PendingResourceStore.rewriteUrls(it, uploadedMap) }
 
         val trimmedTitle = title.trim().take(MAX_TITLE)
         val json = payloadJson?.let { runCatching { EdgeJson.parseToJsonElement(it) }.getOrNull() }
@@ -207,6 +211,7 @@ class NotesRepository(
             updatedAt = EdgeTime.now(),
         )
         local.upsertMemo(scope, updated)
+        if (isLocal) return
         outbox.enqueueUpdate(
             scope,
             MemoUpdatePayload(
@@ -235,7 +240,7 @@ class NotesRepository(
         onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): InsertedResource {
         val kind = if (prepared.isImage) PendingResourceEntity.KIND_IMAGE else PendingResourceEntity.KIND_ATTACHMENT
-        if (isOnline) {
+        if (!session.isLocal && isOnline) {
             try {
                 val serverMemoId = sync.materializeMemo(memoId)
                 val client = clientFor(session)
@@ -286,7 +291,7 @@ class NotesRepository(
             filename = staged.filename,
             mimeType = staged.mimeType,
             byteSize = staged.byteSize,
-            isOfflineStaged = true,
+            isOfflineStaged = !session.isLocal,
             resolvedMemoId = currentId,
         )
     }
@@ -304,7 +309,7 @@ class NotesRepository(
         val current = local.resolveMemo(scope, memoId) ?: return null
         if (PendingResourceStore.isLocalResourceId(target.resourceId)) {
             pendingResources.updateFilename(scope, target.resourceId, cleanName)
-        } else {
+        } else if (!session.isLocal) {
             clientFor(session).renameResource(target.resourceId, cleanName)
         }
         val baseJson = currentSnapshot?.second?.takeIf { it.isNotBlank() }
@@ -325,7 +330,7 @@ class NotesRepository(
         val current = local.resolveMemo(scope, memoId) ?: return null
         if (PendingResourceStore.isLocalResourceId(target.resourceId)) {
             pendingResources.delete(scope, target.resourceId)
-        } else {
+        } else if (!session.isLocal) {
             clientFor(session).deleteResource(target.resourceId)
         }
         val baseJson = currentSnapshot?.second?.takeIf { it.isNotBlank() }
@@ -338,15 +343,27 @@ class NotesRepository(
 
     /** Removes a note that was never uploaded (e.g. a new note left empty). */
     suspend fun discardLocal(scope: String, memoId: String) {
-        outbox.cancelMemo(scope, memoId)
+        if (!Session.isLocalScope(scope)) outbox.cancelMemo(scope, memoId)
         pendingResources.deleteForMemo(scope, memoId)
         local.deleteMemo(scope, memoId)
     }
 
-    /** Moves a note to the server trash. Notes that never reached the server are dropped locally. */
+    /** Moves a note to trash. In cloud mode, never-synced local drafts are dropped locally. */
     suspend fun deleteMemo(session: Session, memoId: String) {
         val scope = session.scope
         val memo = local.resolveMemo(scope, memoId) ?: return
+        if (session.isLocal) {
+            val now = EdgeTime.now()
+            local.upsertMemo(
+                scope,
+                memo.copy(
+                    isDeleted = true,
+                    deletedAt = now,
+                    updatedAt = now,
+                ),
+            )
+            return
+        }
         if (memo.id.startsWith("local:") || memo.contentHash.startsWith("local:")) {
             discardLocal(scope, memo.id)
             return
@@ -359,7 +376,22 @@ class NotesRepository(
     }
 
     suspend fun createNotebook(session: Session, name: String, parentId: String?): Notebook {
-        val notebook = clientFor(session).createNotebook(name.trim(), parentId)
+        val clean = name.trim()
+        require(clean.isNotEmpty()) { "笔记本名称不能为空" }
+        if (session.isLocal) {
+            val now = EdgeTime.now()
+            val notebook = Notebook(
+                id = "local_nb:${UUID.randomUUID()}",
+                parentId = parentId,
+                name = clean,
+                sortOrder = System.currentTimeMillis(),
+                createdAt = now,
+                updatedAt = now,
+            )
+            local.upsertNotebook(session.scope, notebook)
+            return notebook
+        }
+        val notebook = clientFor(session).createNotebook(clean, parentId)
         local.upsertNotebook(session.scope, notebook)
         return notebook
     }
@@ -367,6 +399,14 @@ class NotesRepository(
     suspend fun renameNotebook(session: Session, notebookId: String, newName: String): Notebook {
         val clean = newName.trim()
         require(clean.isNotEmpty()) { "笔记本名称不能为空" }
+        if (session.isLocal) {
+            val scope = session.scope
+            val existing = local.getNotebooks(scope).firstOrNull { it.id == notebookId }
+                ?: throw IllegalArgumentException("笔记本不存在")
+            val updated = existing.copy(name = clean, updatedAt = EdgeTime.now())
+            local.upsertNotebook(scope, updated)
+            return updated
+        }
         val notebook = clientFor(session).updateNotebook(notebookId, UpdateNotebookBody(name = clean))
         local.upsertNotebook(session.scope, notebook)
         sync.requestSync(0)
@@ -380,6 +420,10 @@ class NotesRepository(
         val targetSet = subtree.toSet()
         if (allNotebooks.any { it.id in targetSet && it.isInbox() }) {
             throw IllegalArgumentException("等待分类不能删除")
+        }
+        if (session.isLocal) {
+            local.markNotebookTreeTrashed(scope, subtree, EdgeTime.now(), softDeleteLocalMemos = true)
+            return
         }
         val client = clientFor(session)
         try {
@@ -413,6 +457,11 @@ class NotesRepository(
         val scope = session.scope
         val current = local.resolveMemo(scope, memoId) ?: return null
         if (current.isDeleted) return null
+        if (session.isLocal) {
+            val updated = current.copy(isPinned = !current.isPinned, updatedAt = EdgeTime.now())
+            local.upsertMemo(scope, updated)
+            return updated
+        }
         val targetId = if (current.id.startsWith("local:") || current.contentHash.startsWith("local:")) {
             sync.materializeMemo(current.id)
         } else {
@@ -436,6 +485,11 @@ class NotesRepository(
         if (current.isDeleted || current.notebookId == targetNotebookId || targetNotebookId.isBlank()) {
             return current
         }
+        if (session.isLocal) {
+            val updated = current.copy(notebookId = targetNotebookId, updatedAt = EdgeTime.now())
+            local.upsertMemo(scope, updated)
+            return updated
+        }
         if (!current.id.startsWith("local:") && !outbox.hasPending(scope, current.id)) {
             try {
                 val updated = clientFor(session).updateMemo(current.id, UpdateMemoBody(notebookId = targetNotebookId))
@@ -457,6 +511,11 @@ class NotesRepository(
         if (current.isDeleted) return current
         val normalized = MemoTags.normalize(rawTags)
         if (normalized == current.tags) return current
+        if (session.isLocal) {
+            val updated = current.copy(tags = normalized, updatedAt = EdgeTime.now())
+            local.upsertMemo(scope, updated)
+            return updated
+        }
         if (!current.id.startsWith("local:") && !outbox.hasPending(scope, current.id)) {
             try {
                 val updated = clientFor(session).updateMemo(current.id, UpdateMemoBody(tags = normalized))
@@ -497,6 +556,25 @@ class NotesRepository(
     }
 
     suspend fun restoreMemo(session: Session, memoId: String): MemoDetail {
+        if (session.isLocal) {
+            val scope = session.scope
+            val memo = local.resolveMemo(scope, memoId) ?: throw IllegalStateException("笔记不存在")
+            val inbox = local.ensureLocalInbox(scope)
+            val existingIds = local.getNotebooks(scope).map { it.id }.toSet()
+            val targetNb = LocalWorkspaceRules.resolveRestoreNotebookId(
+                originalNotebookId = memo.notebookId,
+                existingNotebookIds = existingIds,
+                fallbackInboxId = inbox.id,
+            )
+            val restored = memo.copy(
+                notebookId = targetNb,
+                isDeleted = false,
+                deletedAt = null,
+                updatedAt = EdgeTime.now(),
+            )
+            local.upsertMemo(scope, restored)
+            return restored
+        }
         val restored = clientFor(session).restoreMemo(memoId)
         local.upsertMemo(session.scope, restored)
         sync.requestSync(0)
@@ -507,6 +585,11 @@ class NotesRepository(
         val scope = session.scope
         val memo = local.resolveMemo(scope, memoId)
         val id = memo?.id ?: memoId
+        if (session.isLocal) {
+            pendingResources.deleteForMemo(scope, id)
+            local.deleteMemo(scope, id)
+            return
+        }
         if (id.startsWith("local:") || memo?.contentHash?.startsWith("local:") == true) {
             discardLocal(scope, id)
             return
@@ -519,6 +602,15 @@ class NotesRepository(
     }
 
     suspend fun emptyTrash(session: Session): Int {
+        if (session.isLocal) {
+            val scope = session.scope
+            val deletedIds = local.getDeletedMemoIds(scope)
+            for (id in deletedIds) {
+                pendingResources.deleteForMemo(scope, id)
+            }
+            local.deleteAllDeletedMemos(scope)
+            return deletedIds.size
+        }
         val deleted = clientFor(session).emptyTrash()
         local.deleteAllDeletedMemos(session.scope)
         sync.requestSync(0)
@@ -528,11 +620,38 @@ class NotesRepository(
     suspend fun renameTag(session: Session, oldTag: String, newName: String) {
         val clean = newName.trim().trimStart('#').trim()
         require(clean.isNotEmpty()) { "标签名称不能为空" }
+        if (session.isLocal) {
+            val scope = session.scope
+            val now = EdgeTime.now()
+            val updated = local.getActiveTaggedMemos(scope).mapNotNull { memo ->
+                val nextTags = LocalWorkspaceRules.renameTagInList(memo.tags, oldTag, clean)
+                    ?: return@mapNotNull null
+                if (nextTags == memo.tags) return@mapNotNull null
+                memo.copy(tags = nextTags, updatedAt = now)
+            }
+            if (updated.isNotEmpty()) {
+                local.upsertMemos(scope, updated)
+            }
+            return
+        }
         clientFor(session).renameTag(oldTag, clean)
         sync.syncNow(force = true)
     }
 
     suspend fun deleteTag(session: Session, tag: String) {
+        if (session.isLocal) {
+            val scope = session.scope
+            val now = EdgeTime.now()
+            val updated = local.getActiveTaggedMemos(scope).mapNotNull { memo ->
+                val nextTags = LocalWorkspaceRules.removeTagFromList(memo.tags, tag)
+                    ?: return@mapNotNull null
+                memo.copy(tags = nextTags, updatedAt = now)
+            }
+            if (updated.isNotEmpty()) {
+                local.upsertMemos(scope, updated)
+            }
+            return
+        }
         clientFor(session).deleteTag(tag)
         sync.syncNow(force = true)
     }
@@ -587,7 +706,7 @@ class NotesRepository(
         notebookId: String,
         seed: TemplateSeed,
     ): MemoDetail {
-        if (!seed.templateId.isNullOrBlank()) {
+        if (!session.isLocal && !seed.templateId.isNullOrBlank()) {
             try {
                 val created = clientFor(session).useTemplate(seed.templateId, notebookId, "zh-CN")
                 local.upsertMemo(session.scope, created)

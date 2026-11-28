@@ -3,6 +3,7 @@ package com.nullptr.evernotes.ui.note
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -12,6 +13,9 @@ import com.nullptr.evernotes.data.DefaultEditorMode
 import com.nullptr.evernotes.data.MemoTags
 import com.nullptr.evernotes.data.NotesRepository
 import com.nullptr.evernotes.outliner.OutlineController
+import com.nullptr.evernotes.outliner.OutlineNode
+import com.nullptr.evernotes.outliner.OutlineTextSelection
+import com.nullptr.evernotes.outliner.VisibleOutlineItem
 import com.nullptr.evernotes.data.api.AiTagSuggestion
 import com.nullptr.evernotes.data.api.AiTagSuggestionsBody
 import com.nullptr.evernotes.data.api.EdgeJson
@@ -22,12 +26,15 @@ import com.nullptr.evernotes.data.db.OutboxEntity
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.PendingResourceStore
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.editor.AiEditorSelection
 import com.nullptr.evernotes.editor.EditorContentSource
 import com.nullptr.evernotes.editor.EditorContentSource.Mode
 import com.nullptr.evernotes.editor.ImageCompressor
+import com.nullptr.evernotes.editor.NoteWordCount
 import com.nullptr.evernotes.editor.PreparedUploadFile
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
+import com.nullptr.evernotes.editor.SelectionMarkdownReplacer
 import com.nullptr.evernotes.ui.common.displayTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +56,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonElement
 
 /** Presentation and editing surface inside [NoteScreen]. */
 enum class NoteViewMode(val label: String) {
@@ -71,10 +79,70 @@ data class NoteNotice(
     val targetMemoId: String? = null,
 )
 
+internal enum class PartialApplyRoute {
+    OutlinerPartial,
+    RichEditorPartial,
+    RichViewerPartial,
+    UniqueMarkdownFallback,
+    AbortSelectionInvalid,
+}
+
+internal enum class AiUndoKind {
+    FullDoc,
+    RichTextSelection,
+    OutlinerSelection,
+}
+
+/**
+ * Selects the safe partial-AI writeback route without ever falling back to whole-document replacement.
+ */
+internal fun resolvePartialApplyRoute(
+    viewMode: NoteViewMode,
+    editing: Boolean,
+    hasOutlinerSelection: Boolean,
+    richSelectionFrom: Int?,
+    hasUniqueMarkdownMatch: Boolean,
+): PartialApplyRoute = when (viewMode) {
+    NoteViewMode.Outliner ->
+        if (editing && hasOutlinerSelection) PartialApplyRoute.OutlinerPartial
+        else PartialApplyRoute.AbortSelectionInvalid
+    NoteViewMode.RichText -> when {
+        richSelectionFrom == null -> PartialApplyRoute.AbortSelectionInvalid
+        richSelectionFrom >= 0 && editing -> PartialApplyRoute.RichEditorPartial
+        richSelectionFrom >= 0 && !editing -> PartialApplyRoute.RichViewerPartial
+        hasUniqueMarkdownMatch -> PartialApplyRoute.UniqueMarkdownFallback
+        else -> PartialApplyRoute.AbortSelectionInvalid
+    }
+    NoteViewMode.MindMap -> PartialApplyRoute.AbortSelectionInvalid
+}
+
+/**
+ * Resolves which outline node should receive focus when entering edit mode, prioritizing an explicit
+ * double-tap or viewport target over row zero.
+ */
+internal fun resolveOutlineEditTarget(
+    preferredNodeId: String?,
+    visibleItems: List<VisibleOutlineItem>,
+    currentFocusId: String?,
+    zoomedRoot: OutlineNode?,
+): OutlineNode? {
+    val editableZoomRoot = zoomedRoot?.takeIf { it.rawBlock == null }
+    fun findEditable(id: String?): OutlineNode? {
+        if (id == null) return null
+        visibleItems.firstOrNull { it.node.id == id && it.node.rawBlock == null }?.node?.let { return it }
+        if (editableZoomRoot?.id == id) return editableZoomRoot
+        return null
+    }
+    return findEditable(preferredNodeId)
+        ?: findEditable(currentFocusId)
+        ?: visibleItems.firstOrNull { it.node.rawBlock == null }?.node
+        ?: editableZoomRoot
+}
+
 private data class AiUndoSnapshot(
     val markdown: String,
     val json: String?,
-    val isSelectionUndo: Boolean,
+    val kind: AiUndoKind,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -105,6 +173,8 @@ class NoteViewModel(
     var viewMode by mutableStateOf(NoteViewMode.RichText)
         private set
     var switchingMode by mutableStateOf(false)
+        private set
+    var liveWordCount by mutableIntStateOf(0)
         private set
 
     val outlineController = OutlineController()
@@ -149,6 +219,7 @@ class NoteViewModel(
     private var pendingJson: String? = null
     private var bodyDirty = false
     private var saveJob: Job? = null
+    private var wordCountJob: Job? = null
     private var switchModeJob: Job? = null
     private val saveMutex = Mutex()
     private var seq = 0
@@ -180,6 +251,9 @@ class NoteViewModel(
                 if (viewMode != NoteViewMode.RichText && !outlineController.state.dirty && savedMarkdown != prevSaved) {
                     outlineController.load(savedMarkdown, markClean = true)
                 }
+                if (!editing && !bodyDirty) {
+                    refreshWordCountNow()
+                }
             }
         }
     }
@@ -205,8 +279,10 @@ class NoteViewModel(
                     outlineController.load(row.contentMarkdown, markClean = true)
                     viewMode = NoteViewMode.Outliner
                 }
+                refreshWordCountNow(row.contentMarkdown)
                 startEditing()
             } else {
+                refreshWordCountNow(row.contentMarkdown)
                 pushViewer(row)
             }
         } else if (!editing) {
@@ -219,15 +295,23 @@ class NoteViewModel(
                     savedTitle = title
                     savedMarkdown = row.contentMarkdown
                     savedJson = jsonOf(row)
+                    pendingMarkdown = null
+                    pendingJson = null
                     if (markdownChanged) {
                         outlineController.load(row.contentMarkdown, markClean = true)
                     }
+                    refreshWordCountNow(row.contentMarkdown)
                 }
             } else {
                 title = row.title.orEmpty()
                 savedTitle = title
                 savedMarkdown = row.contentMarkdown
                 savedJson = jsonOf(row)
+                if (!bodyDirty) {
+                    pendingMarkdown = null
+                    pendingJson = null
+                }
+                refreshWordCountNow(row.contentMarkdown)
                 pushViewer(row)
             }
         }
@@ -240,7 +324,7 @@ class NoteViewModel(
         _request.value = EditorRequest(Mode.Viewer, decision, ++seq)
     }
 
-    fun startEditing() {
+    fun startEditing(preferredOutlineNodeId: String? = null) {
         val row = memo ?: return
         if (readOnlyReason != null) {
             _messages.tryEmit(readOnlyReason!!)
@@ -253,11 +337,11 @@ class NoteViewModel(
                 _request.value = EditorRequest(Mode.Editor, decision, ++seq)
             }
             NoteViewMode.Outliner -> {
-                focusFirstEditableOutlineNode()
+                focusFirstEditableOutlineNode(preferredOutlineNodeId)
             }
             NoteViewMode.MindMap -> {
                 viewMode = NoteViewMode.Outliner
-                focusFirstEditableOutlineNode()
+                focusFirstEditableOutlineNode(preferredOutlineNodeId)
             }
         }
     }
@@ -298,6 +382,7 @@ class NoteViewModel(
                         title = savedTitle
                     }
                     viewMode = target
+                    refreshWordCountNow()
                     if (target == NoteViewMode.Outliner && editing && readOnlyReason == null) {
                         focusFirstEditableOutlineNode()
                     }
@@ -316,6 +401,7 @@ class NoteViewModel(
                     savedMarkdown = latest.contentMarkdown
                     savedJson = jsonOf(latest)
                     viewMode = NoteViewMode.RichText
+                    refreshWordCountNow(latest.contentMarkdown)
                     if (editing && readOnlyReason == null) {
                         val decision = EditorContentSource.resolve(Mode.Editor, savedJson.orEmpty(), latest.contentMarkdown)
                         _request.value = EditorRequest(Mode.Editor, decision, ++seq)
@@ -346,8 +432,10 @@ class NoteViewModel(
                         title = savedTitle
                     }
                     viewMode = NoteViewMode.MindMap
+                    refreshWordCountNow()
                 } else {
                     viewMode = target
+                    refreshWordCountNow()
                     if (editing && readOnlyReason == null) {
                         focusFirstEditableOutlineNode()
                     }
@@ -368,6 +456,7 @@ class NoteViewModel(
         bodyDirty = true
         pendingMarkdown = outlineController.serializeMarkdown()
         pendingJson = null
+        refreshWordCountNow()
         scheduleSave()
     }
 
@@ -375,19 +464,21 @@ class NoteViewModel(
         outlineController.ensureVisible(nodeId)
         if (viewMode == NoteViewMode.MindMap) {
             viewMode = NoteViewMode.Outliner
+            refreshWordCountNow()
         }
     }
 
-    private fun focusFirstEditableOutlineNode() {
+    private fun focusFirstEditableOutlineNode(preferredNodeId: String? = null) {
         val visible = outlineController.visibleItems()
         val zoomedRoot = outlineController.zoomedRootNode()?.takeIf { it.rawBlock == null }
         val currentFocusId = outlineController.state.focusedNodeId
-        val existingValid = currentFocusId != null && (
-            visible.any { it.node.id == currentFocusId && it.node.rawBlock == null } ||
-                currentFocusId == zoomedRoot?.id
-            )
-        if (existingValid) return
-        val target = visible.firstOrNull { it.node.rawBlock == null }?.node ?: zoomedRoot ?: return
+        val target = resolveOutlineEditTarget(
+            preferredNodeId = preferredNodeId,
+            visibleItems = visible,
+            currentFocusId = currentFocusId,
+            zoomedRoot = zoomedRoot,
+        ) ?: return
+        if (target.id == currentFocusId) return
         outlineController.focusNode(target.id, target.text.length, target.text.length)
     }
 
@@ -402,7 +493,30 @@ class NoteViewModel(
         bodyDirty = true
         pendingMarkdown = markdown
         pendingJson = json
+        scheduleRichWordCount(markdown)
         scheduleSave()
+    }
+
+    private fun refreshWordCountNow(markdownOverride: String? = null) {
+        wordCountJob?.cancel()
+        liveWordCount = if (viewMode == NoteViewMode.RichText) {
+            NoteWordCount.countMarkdown(markdownOverride ?: pendingMarkdown ?: savedMarkdown)
+        } else {
+            NoteWordCount.countOutline(outlineController.state.doc)
+        }
+    }
+
+    private fun scheduleRichWordCount(markdown: String) {
+        wordCountJob?.cancel()
+        wordCountJob = viewModelScope.launch {
+            delay(150)
+            val count = withContext(Dispatchers.Default) {
+                NoteWordCount.countMarkdown(markdown)
+            }
+            if (viewMode == NoteViewMode.RichText) {
+                liveWordCount = count
+            }
+        }
     }
 
     private fun scheduleSave() {
@@ -441,6 +555,7 @@ class NoteViewModel(
                 pendingMarkdown = null
                 pendingJson = null
             }
+            refreshWordCountNow(markdown)
             return@withLock true
         }
         try {
@@ -448,6 +563,7 @@ class NoteViewModel(
             repo.saveLocal(s, memoId.value, title, markdown, json)
             savedTitle = title
             savedMarkdown = markdown
+            refreshWordCountNow(markdown)
             if (json != null) {
                 savedJson = json
             } else if (markdown != prevSavedMarkdown) {
@@ -775,6 +891,44 @@ class NoteViewModel(
             val decision = EditorContentSource.resolve(mode, savedJson.orEmpty(), updated.contentMarkdown)
             _request.value = EditorRequest(mode, decision, ++seq)
         }
+        refreshWordCountNow(updated.contentMarkdown)
+    }
+
+    private fun applyFallbackMarkdownMutation(nextMarkdown: String, nextJson: String? = null) {
+        savedMarkdown = nextMarkdown
+        savedJson = nextJson
+        bodyDirty = false
+        pendingMarkdown = null
+        pendingJson = null
+        if (viewMode != NoteViewMode.RichText) {
+            outlineController.load(nextMarkdown, markClean = true)
+        } else {
+            val editorMode = if (editing) Mode.Editor else Mode.Viewer
+            _request.value = EditorRequest(
+                editorMode,
+                EditorContentSource.resolve(editorMode, nextJson.orEmpty(), nextMarkdown),
+                ++seq,
+            )
+        }
+        refreshWordCountNow(nextMarkdown)
+    }
+
+    private suspend fun commitFullDocMutation(
+        scopeId: String,
+        prevMd: String,
+        prevJson: String?,
+        nextMarkdown: String,
+        noticeMessage: String,
+    ) {
+        lastAiUndo = AiUndoSnapshot(prevMd, prevJson, AiUndoKind.FullDoc)
+        repo.saveLocal(scopeId, memoId.value, title, nextMarkdown, contentJson = null)
+        val updated = repo.resolveMemo(scopeId, memoId.value)
+        if (updated != null) {
+            applyExternalDocMutation(updated)
+        } else {
+            applyFallbackMarkdownMutation(nextMarkdown, null)
+        }
+        _notices.emit(NoteNotice(noticeMessage, actionLabel = "撤销", action = NoticeAction.UndoAi))
     }
 
     fun showMessage(message: String) {
@@ -799,7 +953,10 @@ class NoteViewModel(
         draftMarkdown: String,
         mode: AiApplyMode,
         selectionMode: Boolean,
+        outlinerSelection: OutlineTextSelection? = null,
+        richSelection: AiEditorSelection? = null,
         editorApplySelection: suspend (String, Boolean) -> Boolean,
+        viewerApplySelection: suspend (String, Boolean) -> Pair<String, String>? = { _, _ -> null },
         takeSnapshot: suspend () -> Pair<String, String>?,
     ) {
         val s = scope ?: return
@@ -815,24 +972,106 @@ class NoteViewModel(
             saveJob?.cancel()
             val (prevMd, prevJson) = effectiveMarkdownForMutation(row, takeSnapshot)
 
-            if (selectionMode && editing && viewMode == NoteViewMode.RichText) {
-                val applied = editorApplySelection(cleanDraft, mode == AiApplyMode.Append)
-                if (applied) {
-                    val postSnap = takeSnapshot()
-                    val nextMd = postSnap?.first ?: prevMd
-                    val nextJson = postSnap?.second ?: prevJson
-                    pendingMarkdown = nextMd
-                    pendingJson = nextJson
-                    bodyDirty = true
-                    lastAiUndo = AiUndoSnapshot(prevMd, prevJson, isSelectionUndo = true)
-                    save(postSnap)
-                    _notices.emit(NoteNotice("已应用到选中内容", actionLabel = "撤销", action = NoticeAction.UndoAi))
-                    return@launch
+            if (selectionMode) {
+                val append = mode == AiApplyMode.Append
+                val selectedText = richSelection?.let { it.markdown.ifBlank { it.text } }.orEmpty()
+                val fallbackMarkdown = if (richSelection != null && richSelection.from < 0) {
+                    SelectionMarkdownReplacer.replaceUniqueSelection(
+                        fullMarkdown = prevMd,
+                        selectedText = selectedText,
+                        replacement = cleanDraft,
+                        append = append,
+                    )
+                } else {
+                    null
                 }
-                if (mode == AiApplyMode.Replace) {
-                    _messages.emit("选区已失效，无法替换选中内容，可改用「追加」或重新选中。")
-                    return@launch
+                val route = resolvePartialApplyRoute(
+                    viewMode = viewMode,
+                    editing = editing,
+                    hasOutlinerSelection = outlinerSelection != null,
+                    richSelectionFrom = richSelection?.from,
+                    hasUniqueMarkdownMatch = fallbackMarkdown != null,
+                )
+                when (route) {
+                    PartialApplyRoute.OutlinerPartial -> {
+                        val sel = outlinerSelection!!
+                        val applied = outlineController.replaceSelection(
+                            nodeId = sel.nodeId,
+                            start = sel.start,
+                            end = sel.end,
+                            replacement = cleanDraft,
+                            append = append,
+                        )
+                        if (applied) {
+                            lastAiUndo = AiUndoSnapshot(prevMd, prevJson, AiUndoKind.OutlinerSelection)
+                            onOutlinerMutated()
+                            _notices.emit(NoteNotice("已应用到选中内容", actionLabel = "撤销", action = NoticeAction.UndoAi))
+                        } else {
+                            _messages.emit("选区已失效，请重新选中后再试。")
+                        }
+                    }
+                    PartialApplyRoute.RichEditorPartial -> {
+                        val applied = editorApplySelection(cleanDraft, append)
+                        if (applied) {
+                            val postSnap = takeSnapshot()
+                            val nextMd = postSnap?.first ?: prevMd
+                            val nextJson = postSnap?.second ?: prevJson
+                            pendingMarkdown = nextMd
+                            pendingJson = nextJson
+                            bodyDirty = true
+                            refreshWordCountNow(nextMd)
+                            lastAiUndo = AiUndoSnapshot(prevMd, prevJson, AiUndoKind.RichTextSelection)
+                            save(postSnap)
+                            _notices.emit(NoteNotice("已应用到选中内容", actionLabel = "撤销", action = NoticeAction.UndoAi))
+                        } else {
+                            _messages.emit("选区已失效，请重新选中后再试。")
+                        }
+                    }
+                    PartialApplyRoute.RichViewerPartial -> {
+                        val postSnap = viewerApplySelection(cleanDraft, append)
+                        if (postSnap != null) {
+                            val canonicalJson = runCatching {
+                                EdgeJson.encodeToString(JsonElement.serializer(), EdgeJson.parseToJsonElement(postSnap.second))
+                            }.getOrDefault(postSnap.second)
+                            lastAiUndo = AiUndoSnapshot(prevMd, prevJson, AiUndoKind.RichTextSelection)
+                            savedMarkdown = postSnap.first
+                            savedJson = canonicalJson
+                            pendingMarkdown = postSnap.first
+                            pendingJson = canonicalJson
+                            bodyDirty = false
+                            refreshWordCountNow(postSnap.first)
+                            // Update _request without incrementing seq so WebView does not reload or lose scroll.
+                            _request.value = EditorRequest(
+                                Mode.Viewer,
+                                EditorContentSource.resolve(Mode.Viewer, canonicalJson, postSnap.first),
+                                seq,
+                            )
+                            runCatching { EdgeJson.parseToJsonElement(canonicalJson) }.getOrNull()?.let { parsedJson ->
+                                memo = memo?.copy(contentMarkdown = postSnap.first, contentJson = parsedJson)
+                            }
+                            repo.saveLocal(s, memoId.value, title, postSnap.first, postSnap.second)
+                            _notices.emit(NoteNotice("已应用到选中内容", actionLabel = "撤销", action = NoticeAction.UndoAi))
+                        } else {
+                            _messages.emit("选区已失效，请重新选中后再试。")
+                        }
+                    }
+                    PartialApplyRoute.UniqueMarkdownFallback -> {
+                        if (fallbackMarkdown != null) {
+                            commitFullDocMutation(s, prevMd, prevJson, fallbackMarkdown, "已应用到选中内容")
+                        } else {
+                            _messages.emit("选区包含复杂格式或正文存在多处相同内容，请进入编辑态或扩大选区后再试。")
+                        }
+                    }
+                    PartialApplyRoute.AbortSelectionInvalid -> {
+                        val msg = if (viewMode == NoteViewMode.RichText && richSelection != null && richSelection.from < 0) {
+                            "选区包含复杂格式或正文存在多处相同内容，请进入编辑态或扩大选区后再试。"
+                        } else {
+                            "选区已失效，请重新选中后再试。"
+                        }
+                        _messages.emit(msg)
+                    }
                 }
+                return@launch
             }
 
             val nextMarkdown = when (mode) {
@@ -842,30 +1081,8 @@ class NoteViewModel(
                 }
                 AiApplyMode.Replace -> cleanDraft
             }
-            lastAiUndo = AiUndoSnapshot(prevMd, prevJson, isSelectionUndo = false)
-            repo.saveLocal(s, memoId.value, title, nextMarkdown, contentJson = null)
-            val updated = repo.resolveMemo(s, memoId.value)
-            if (updated != null) {
-                applyExternalDocMutation(updated)
-            } else {
-                savedMarkdown = nextMarkdown
-                savedJson = null
-                bodyDirty = false
-                pendingMarkdown = null
-                pendingJson = null
-                if (viewMode != NoteViewMode.RichText) {
-                    outlineController.load(nextMarkdown, markClean = true)
-                } else {
-                    val editorMode = if (editing) Mode.Editor else Mode.Viewer
-                    _request.value = EditorRequest(
-                        editorMode,
-                        EditorContentSource.resolve(editorMode, "", nextMarkdown),
-                        ++seq,
-                    )
-                }
-            }
             val msg = if (mode == AiApplyMode.Replace) "已替换笔记正文" else "已追加到笔记末尾"
-            _notices.emit(NoteNotice(msg, actionLabel = "撤销", action = NoticeAction.UndoAi))
+            commitFullDocMutation(s, prevMd, prevJson, nextMarkdown, msg)
         }
     }
 
@@ -878,22 +1095,40 @@ class NoteViewModel(
         viewModelScope.launch {
             saveJob?.cancel()
             lastAiUndo = null
-            if (undo.isSelectionUndo && editing && viewMode == NoteViewMode.RichText && editorUndo()) {
-                val postSnap = takeSnapshot()
-                if (postSnap != null) {
-                    pendingMarkdown = postSnap.first
-                    pendingJson = postSnap.second
-                    bodyDirty = true
-                    save(postSnap)
-                } else {
-                    repo.saveLocal(s, memoId.value, title, undo.markdown, undo.json)
-                    repo.resolveMemo(s, memoId.value)?.let(::applyExternalDocMutation)
+            when (undo.kind) {
+                AiUndoKind.RichTextSelection -> {
+                    if (editing && viewMode == NoteViewMode.RichText && editorUndo()) {
+                        val postSnap = takeSnapshot()
+                        if (postSnap != null) {
+                            pendingMarkdown = postSnap.first
+                            pendingJson = postSnap.second
+                            bodyDirty = true
+                            refreshWordCountNow(postSnap.first)
+                            save(postSnap)
+                            _messages.emit("已撤销 AI 修改")
+                            return@launch
+                        }
+                    }
                 }
-                _messages.emit("已撤销 AI 修改")
-                return@launch
+                AiUndoKind.OutlinerSelection -> {
+                    if (viewMode != NoteViewMode.RichText && outlineController.undo()) {
+                        onOutlinerMutated()
+                        if (!editing) {
+                            save(null)
+                        }
+                        _messages.emit("已撤销 AI 修改")
+                        return@launch
+                    }
+                }
+                AiUndoKind.FullDoc -> Unit
             }
             repo.saveLocal(s, memoId.value, title, undo.markdown, undo.json)
-            repo.resolveMemo(s, memoId.value)?.let(::applyExternalDocMutation)
+            val updated = repo.resolveMemo(s, memoId.value)
+            if (updated != null) {
+                applyExternalDocMutation(updated)
+            } else {
+                applyFallbackMarkdownMutation(undo.markdown, undo.json)
+            }
             _messages.emit("已撤销 AI 修改")
         }
     }
@@ -1032,27 +1267,13 @@ class NoteViewModel(
                     }
                 }
 
-                lastAiUndo = AiUndoSnapshot(prevMd, prevJson, isSelectionUndo = false)
+                lastAiUndo = AiUndoSnapshot(prevMd, prevJson, AiUndoKind.FullDoc)
                 repo.saveLocal(session.scope, memoId.value, title, nextMd, contentJson = nextJson)
                 val updated = repo.resolveMemo(session.scope, memoId.value)
                 if (updated != null) {
                     applyExternalDocMutation(updated)
                 } else {
-                    savedMarkdown = nextMd
-                    savedJson = nextJson
-                    bodyDirty = false
-                    pendingMarkdown = null
-                    pendingJson = null
-                    if (viewMode != NoteViewMode.RichText) {
-                        outlineController.load(nextMd, markClean = true)
-                    } else {
-                        val editorMode = if (editing) Mode.Editor else Mode.Viewer
-                        _request.value = EditorRequest(
-                            editorMode,
-                            EditorContentSource.resolve(editorMode, nextJson.orEmpty(), nextMd),
-                            ++seq,
-                        )
-                    }
+                    applyFallbackMarkdownMutation(nextMd, nextJson)
                 }
                 val noticeMsg = when {
                     stagedOffline -> "语音内容已插入，录音已暂存本机"
@@ -1170,7 +1391,7 @@ class NoteViewModel(
         val (prevMd, prevJson) = effectiveMarkdownForMutation(row, takeSnapshot)
         val base = prevMd.trimEnd()
         val nextMd = if (base.isEmpty()) heading else "$base\n\n$heading"
-        lastAiUndo = AiUndoSnapshot(prevMd, prevJson, isSelectionUndo = false)
+        lastAiUndo = AiUndoSnapshot(prevMd, prevJson, AiUndoKind.FullDoc)
         repo.saveLocal(session.scope, memoId.value, title, nextMd, contentJson = null)
         repo.resolveMemo(session.scope, memoId.value)?.let(::applyExternalDocMutation)
         val label = if (result.usedRelay) "已通过中继完成转写并追加到末尾" else "已完成语音转写并追加到末尾"
@@ -1195,6 +1416,7 @@ class NoteViewModel(
                 savedTitle = latest.title.orEmpty()
                 savedMarkdown = latest.contentMarkdown
                 savedJson = jsonOf(latest)
+                refreshWordCountNow(latest.contentMarkdown)
                 if (viewMode == NoteViewMode.RichText) {
                     _request.value = EditorRequest(Mode.Viewer, EditorContentSource.resolve(Mode.Viewer, jsonOf(latest), latest.contentMarkdown), ++seq)
                 } else {

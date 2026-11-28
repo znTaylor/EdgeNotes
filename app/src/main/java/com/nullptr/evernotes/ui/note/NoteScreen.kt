@@ -8,9 +8,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -92,6 +97,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -115,11 +121,15 @@ import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.BuildConfig
 import com.nullptr.evernotes.data.db.OutboxEntity
 import com.nullptr.evernotes.editor.AiEditorSelection
+import com.nullptr.evernotes.editor.EditorContentSource
+import com.nullptr.evernotes.editor.EditorSelectionState
 import com.nullptr.evernotes.editor.ImageExportBuffer
 import com.nullptr.evernotes.editor.NoteEditorView
+import com.nullptr.evernotes.editor.NoteWordCount
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
 import com.nullptr.evernotes.outliner.MindMapView
+import com.nullptr.evernotes.outliner.OutlineTextSelection
 import com.nullptr.evernotes.outliner.OutlinerEditorView
 import com.nullptr.evernotes.ui.common.ConflictResolutionDialog
 import com.nullptr.evernotes.ui.common.ModernBanner
@@ -177,6 +187,9 @@ fun NoteScreen(
     var showAiSheet by remember { mutableStateOf(false) }
     var aiSheetSourceMarkdown by remember { mutableStateOf("") }
     var aiSheetSelection by remember { mutableStateOf<AiEditorSelection?>(null) }
+    var aiSheetOutlinerSelection by remember { mutableStateOf<OutlineTextSelection?>(null) }
+    var richSelectionState by remember { mutableStateOf(EditorSelectionState()) }
+    var firstVisibleOutlineNodeId by remember { mutableStateOf<String?>(null) }
     var openingAi by remember { mutableStateOf(false) }
     var imagePreview by remember { mutableStateOf<ImagePreviewState?>(null) }
     var pdfPreview by remember { mutableStateOf<PdfPreviewState?>(null) }
@@ -354,18 +367,34 @@ fun NoteScreen(
         if (ready) editorView?.setThemeStyle(editorTheme)
     }
 
+    LaunchedEffect(vm.viewMode, vm.currentMemoId) {
+        richSelectionState = EditorSelectionState()
+        if (vm.viewMode != NoteViewMode.Outliner) {
+            firstVisibleOutlineNodeId = null
+        }
+    }
+
     // Push mode and content whenever the request changes and the editor is loaded.
     LaunchedEffect(request?.seq, ready) {
         val view = editorView ?: return@LaunchedEffect
         val req = request ?: return@LaunchedEffect
         if (!ready) return@LaunchedEffect
-        view.configure(req.mode, dark, "开始输入…")
-        view.setThemeStyle(editorTheme)
-        view.setNoteFont(container.noteFonts.selected.value)
-        view.setContent(req.decision)
-        if (req.mode.wire == "editor") {
+        richSelectionState = EditorSelectionState()
+        if (req.mode == EditorContentSource.Mode.Editor) {
+            view.setThemeStyle(editorTheme)
+            view.setNoteFont(container.noteFonts.selected.value)
+            view.enterEditorPreservingPosition(
+                decision = req.decision,
+                dark = dark,
+                placeholder = "开始输入…",
+                isNewEmptyNote = currentVm.memo?.contentMarkdown.isNullOrBlank(),
+            )
             view.requestFocus()
-            view.focusEnd()
+        } else {
+            view.configure(req.mode, dark, "开始输入…")
+            view.setThemeStyle(editorTheme)
+            view.setNoteFont(container.noteFonts.selected.value)
+            view.setContent(req.decision)
         }
         if (showSearchBar && searchQuery.isNotBlank()) {
             view.search(searchQuery, searchMatchIndex)
@@ -378,6 +407,7 @@ fun NoteScreen(
             vm.showMessage("正在处理附件，请稍候…")
             return
         }
+        richSelectionState = EditorSelectionState()
         leaving = true
         scope.launch {
             val snapshot = if (vm.editing) takeRichSnapshot() else null
@@ -445,17 +475,35 @@ fun NoteScreen(
         }
     }
 
-    fun openAiAssistant() {
-        if (openingAi || memo == null || isTrashed) return
+    fun openAiAssistant(preferSelection: Boolean = false) {
+        val activeVm = currentVm
+        val activeMemo = activeVm.memo
+        if (openingAi || activeMemo == null || activeMemo.isDeleted) return
         openingAi = true
         scope.launch {
             try {
-                val sel = if (vm.editing && vm.viewMode == NoteViewMode.RichText) {
+                val outSel = if (activeVm.viewMode == NoteViewMode.Outliner && activeVm.editing) {
+                    activeVm.outlineController.currentTextSelection()
+                } else {
+                    null
+                }
+                aiSheetOutlinerSelection = outSel
+                val sel = if (outSel != null) {
+                    AiEditorSelection(
+                        from = outSel.start,
+                        to = outSel.end,
+                        markdown = outSel.text,
+                        text = outSel.text,
+                    )
+                } else if (activeVm.viewMode == NoteViewMode.RichText) {
                     editorView?.captureSelection()
                 } else {
                     null
                 }
-                val md = vm.currentMarkdownForAi { takeRichSnapshot() }
+                if (preferSelection && sel == null) {
+                    Toast.makeText(context, "未检测到有效选区，已转为整篇笔记", Toast.LENGTH_SHORT).show()
+                }
+                val md = activeVm.currentMarkdownForAi { takeRichSnapshot() }
                 aiSheetSelection = sel
                 aiSheetSourceMarkdown = md
                 showAiSheet = true
@@ -464,6 +512,7 @@ fun NoteScreen(
             }
         }
     }
+    val currentOpenAiAssistant by rememberUpdatedState<(Boolean) -> Unit>({ prefer -> openAiAssistant(prefer) })
 
     fun openShareSheet() {
         if (memo == null || isTrashed) return
@@ -521,7 +570,7 @@ fun NoteScreen(
                             }
                             if (!isTrashed) {
                                 IconButton(
-                                    onClick = ::openAiAssistant,
+                                    onClick = { openAiAssistant() },
                                     enabled = !openingAi && !vm.switchingMode,
                                     modifier = Modifier.size(40.dp),
                                 ) {
@@ -532,7 +581,7 @@ fun NoteScreen(
                     } else if (vm.editing) {
                         if (memo != null && !isTrashed) {
                             IconButton(
-                                onClick = ::openAiAssistant,
+                                onClick = { openAiAssistant() },
                                 enabled = !openingAi && vm.uploadProgress == null && !vm.switchingMode,
                                 modifier = Modifier.size(40.dp),
                             ) {
@@ -574,14 +623,22 @@ fun NoteScreen(
                         }
                         if (!isTrashed) {
                             IconButton(
-                                onClick = ::openAiAssistant,
+                                onClick = { openAiAssistant() },
                                 enabled = !openingAi && !vm.switchingMode,
                                 modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
                             }
                             IconButton(
-                                onClick = vm::startEditing,
+                                onClick = {
+                                    vm.startEditing(
+                                        preferredOutlineNodeId = if (vm.viewMode == NoteViewMode.Outliner) {
+                                            firstVisibleOutlineNodeId
+                                        } else {
+                                            null
+                                        },
+                                    )
+                                },
                                 enabled = vm.readOnlyReason == null && !vm.switchingMode,
                                 modifier = Modifier.size(40.dp),
                             ) {
@@ -831,6 +888,14 @@ fun NoteScreen(
                 return@Column
             }
 
+            val displayedWordCount = remember(vm.viewMode, vm.liveWordCount, vm.outlineState.doc) {
+                if (vm.viewMode == NoteViewMode.RichText) vm.liveWordCount
+                else NoteWordCount.countOutline(vm.outlineState.doc)
+            }
+            val wordCountLabel = remember(displayedWordCount) {
+                NoteWordCount.formatWordCount(displayedWordCount)
+            }
+
             if (vm.editing) {
                 TextField(
                     value = vm.title,
@@ -852,6 +917,7 @@ fun NoteScreen(
                         notebookName = notebooks.firstOrNull { it.id == memo.notebookId }?.name ?: "笔记本",
                         tags = memo.tags,
                         enabled = true,
+                        wordCountText = wordCountLabel,
                         onOpenNotebookPicker = { showNotebookPicker = true },
                         onOpenTagPicker = { showTagPicker = true },
                     )
@@ -877,6 +943,7 @@ fun NoteScreen(
                     }
                     val meta = listOfNotNull(
                         formatRelative(memo.updatedAt).takeIf { it.isNotEmpty() }?.let { "更新于 $it" },
+                        wordCountLabel,
                         vm.readOnlyReason,
                     ).joinToString(" · ")
                     if (meta.isNotEmpty()) {
@@ -930,6 +997,10 @@ fun NoteScreen(
                                         android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                                         android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                                     )
+                                    view.canAskAiSelection = {
+                                        val m = currentVm.memo
+                                        m != null && !m.isDeleted && currentVm.currentSession != null
+                                    }
                                     view.listener = object : NoteEditorView.Listener {
                                         override fun onReady() { ready = true }
                                         override fun onChange(markdown: String, json: String) = currentVm.onEditorChange(markdown, json)
@@ -956,12 +1027,19 @@ fun NoteScreen(
                                             exportingImage = false
                                             imageExportResult = res
                                         }
+                                        override fun onSelectionStateChanged(state: EditorSelectionState) {
+                                            richSelectionState = state
+                                        }
+                                        override fun onAskAiSelection() {
+                                            currentOpenAiAssistant(true)
+                                        }
                                     }
                                     editorView = view
                                 }
                             },
                             onRelease = { view ->
                                 ready = false
+                                richSelectionState = EditorSelectionState()
                                 if (editorView === view) {
                                     editorView = null
                                 }
@@ -980,7 +1058,7 @@ fun NoteScreen(
                                     detectTapGestures(
                                         onDoubleTap = {
                                             if (!currentVm.editing && currentVm.readOnlyReason == null) {
-                                                currentVm.startEditing()
+                                                currentVm.startEditing(preferredOutlineNodeId = firstVisibleOutlineNodeId)
                                             }
                                         },
                                     )
@@ -1001,6 +1079,12 @@ fun NoteScreen(
                                         vm.switchViewMode(NoteViewMode.RichText) { takeRichSnapshot() }
                                     }
                                 },
+                                onDoubleTapNode = { nodeId ->
+                                    if (!currentVm.editing && currentVm.readOnlyReason == null) {
+                                        currentVm.startEditing(preferredOutlineNodeId = nodeId)
+                                    }
+                                },
+                                onFirstVisibleEditableNodeChanged = { firstVisibleOutlineNodeId = it },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -1021,6 +1105,41 @@ fun NoteScreen(
                         )
                     }
                 }
+
+                val activeOutlineSel = remember(vm.viewMode, vm.editing, vm.outlineState) {
+                    if (vm.viewMode == NoteViewMode.Outliner && vm.editing) {
+                        vm.outlineController.currentTextSelection()
+                    } else {
+                        null
+                    }
+                }
+                val floatingSelectionCount = when {
+                    vm.viewMode == NoteViewMode.RichText && richSelectionState.hasSelection -> richSelectionState.charCount
+                    activeOutlineSel != null -> activeOutlineSel.text.length
+                    else -> 0
+                }
+                var lastFloatingSelectionCount by remember { mutableIntStateOf(0) }
+                if (floatingSelectionCount > 0) {
+                    lastFloatingSelectionCount = floatingSelectionCount
+                }
+                val showFloatingAskAi = floatingSelectionCount > 0 &&
+                    memo != null &&
+                    !isTrashed &&
+                    vm.currentSession != null &&
+                    !openingAi &&
+                    !showAiSheet
+
+                FloatingAskAiPill(
+                    visible = showFloatingAskAi,
+                    charCount = lastFloatingSelectionCount,
+                    onClick = { openAiAssistant(preferSelection = true) },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            bottom = if (vm.editing) 64.dp else 20.dp,
+                            end = 16.dp,
+                        ),
+                )
             }
         }
     }
@@ -1134,19 +1253,34 @@ fun NoteScreen(
             selection = aiSheetSelection,
             canMutateMemo = vm.readOnlyReason == null && !isTrashed,
             onApply = { draft, mode, selectionMode ->
+                val outSel = aiSheetOutlinerSelection
+                val richSel = aiSheetSelection
                 showAiSheet = false
+                aiSheetOutlinerSelection = null
+                aiSheetSelection = null
                 vm.applyAiDraft(
                     draftMarkdown = draft,
                     mode = mode,
                     selectionMode = selectionMode,
+                    outlinerSelection = outSel,
+                    richSelection = richSel,
                     editorApplySelection = { text, append ->
                         vm.viewMode == NoteViewMode.RichText && editorView?.applySelectionDraft(text, append) == true
+                    },
+                    viewerApplySelection = { draftText, append ->
+                        if (vm.viewMode == NoteViewMode.RichText) {
+                            editorView?.applySelectionDraftFromViewer(draftText, append, dark)
+                        } else {
+                            null
+                        }
                     },
                     takeSnapshot = { takeRichSnapshot() },
                 )
             },
             onSaveAsNewNote = { draft, actionLabel ->
                 showAiSheet = false
+                aiSheetOutlinerSelection = null
+                aiSheetSelection = null
                 vm.saveAiDraftAsNewNote(draft, actionLabel)
             },
             onAddTag = { tag ->
@@ -1154,9 +1288,15 @@ fun NoteScreen(
             },
             onOpenCompanion = {
                 showAiSheet = false
+                aiSheetOutlinerSelection = null
+                aiSheetSelection = null
                 onOpenCompanion(memo.id)
             },
-            onDismiss = { showAiSheet = false },
+            onDismiss = {
+                showAiSheet = false
+                aiSheetOutlinerSelection = null
+                aiSheetSelection = null
+            },
         )
     }
 
@@ -1494,56 +1634,73 @@ private fun NoteMetadataChips(
     notebookName: String,
     tags: List<String>,
     enabled: Boolean,
+    wordCountText: String? = null,
     onOpenNotebookPicker: () -> Unit,
     onOpenTagPicker: () -> Unit,
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(vertical = 4.dp),
     ) {
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-            onClick = onOpenNotebookPicker,
-            enabled = enabled,
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = if (wordCountText != null) 8.dp else 16.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                onClick = onOpenNotebookPicker,
+                enabled = enabled,
             ) {
-                Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(6.dp))
-                Text(notebookName, style = MaterialTheme.typography.labelLarge)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(6.dp))
+                    Text(notebookName, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (tags.isEmpty()) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                onClick = onOpenTagPicker,
+                enabled = enabled,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        Icons.Default.Tag,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = if (tags.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (tags.isEmpty()) "添加标签" else tags.joinToString(" ") { "#$it" },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (tags.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = if (tags.isEmpty()) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-            onClick = onOpenTagPicker,
-            enabled = enabled,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Icon(
-                    Icons.Default.Tag,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                    tint = if (tags.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (tags.isEmpty()) "添加标签" else tags.joinToString(" ") { "#$it" },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (tags.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                )
-            }
+        if (wordCountText != null) {
+            Text(
+                text = wordCountText,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.outline,
+                maxLines = 1,
+                modifier = Modifier.padding(end = 16.dp),
+            )
         }
     }
 }
@@ -1571,6 +1728,48 @@ private fun InsertOptionRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun FloatingAskAiPill(
+    visible: Boolean,
+    charCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + scaleIn(initialScale = 0.92f),
+        exit = fadeOut() + scaleOut(targetScale = 0.92f),
+        modifier = modifier,
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            shadowElevation = 6.dp,
+            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+            modifier = Modifier.focusProperties { canFocus = false },
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "询问 AI · $charCount 字",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
     }
 }

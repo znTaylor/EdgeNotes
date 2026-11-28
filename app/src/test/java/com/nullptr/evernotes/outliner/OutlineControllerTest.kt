@@ -2,6 +2,7 @@ package com.nullptr.evernotes.outliner
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -325,5 +326,35 @@ class OutlineControllerTest {
         val secondChildId = c.addChild(leafId)
         assertEquals(listOf(splitChild.id, secondChildId), c.state.doc.roots[1].children.map { it.id })
         assertEquals(secondChildId, c.state.focusedNodeId)
+    }
+
+    @Test
+    fun replaceSelectionCollapsesNewlinesSupportsAppendAndUndo() {
+        val c = controller("- 前半 需要润色的部分 后半\n```kotlin\ncode()\n```")
+        val n1Id = c.state.doc.roots[0].id
+        val rawId = c.state.doc.roots[1].id
+
+        assertNull(c.currentTextSelection())
+        c.focusNode(n1Id, 10, 3) // reversed range covers "需要润色的部分"
+        val sel = c.currentTextSelection()
+        assertNotNull(sel)
+        assertEquals(n1Id, sel!!.nodeId)
+        assertEquals(3, sel.start)
+        assertEquals(10, sel.end)
+        assertEquals("需要润色的部分", sel.text)
+
+        assertTrue(c.replaceSelection(n1Id, sel.start, sel.end, "第一行\r\n第二行", append = false))
+        assertEquals("前半 第一行 第二行 后半", c.state.doc.roots[0].text)
+        assertEquals(10, c.state.selectionStart) // 3 + "第一行 第二行".length
+        assertTrue(c.state.dirty)
+
+        assertTrue(c.undo())
+        assertEquals("前半 需要润色的部分 后半", c.state.doc.roots[0].text)
+
+        assertTrue(c.replaceSelection(n1Id, 3, 10, "（补充）", append = true))
+        assertEquals("前半 需要润色的部分（补充） 后半", c.state.doc.roots[0].text)
+
+        assertFalse(c.replaceSelection(rawId, 0, 2, "x", append = false))
+        assertFalse(c.replaceSelection(n1Id, 3, 3, "x", append = false))
     }
 }

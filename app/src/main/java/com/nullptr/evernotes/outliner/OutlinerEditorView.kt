@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nullptr.evernotes.ui.theme.LocalDarkTheme
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
 
 internal val INDENT_STEP_DP = 28.dp
@@ -128,6 +130,16 @@ internal fun outlineBulletCenterDp(depth: Int, canDrag: Boolean): Dp =
 
 internal fun outlineDragDropDotOffsetDp(targetDepth: Int): Dp =
     outlineBulletCenterDp(targetDepth, canDrag = true)
+
+internal fun resolveFirstVisibleEditableNodeId(
+    visibleItems: List<VisibleOutlineItem>,
+    visibleItemIndices: List<Int>,
+): String? = visibleItemIndices
+    .asSequence()
+    .filter { it in visibleItems.indices }
+    .map { visibleItems[it].node }
+    .firstOrNull { it.rawBlock == null }
+    ?.id
 
 internal data class OutlinerFocusTransition(
     val nextPendingFocusNodeId: String?,
@@ -210,6 +222,8 @@ fun OutlinerEditorView(
     activeSearchNodeId: String?,
     onContentMutated: () -> Unit,
     onSwitchToRichTextForRawBlock: () -> Unit,
+    onDoubleTapNode: (String) -> Unit = {},
+    onFirstVisibleEditableNodeChanged: (String?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -260,6 +274,7 @@ fun OutlinerEditorView(
     val isSearchFiltering = searchQuery.isNotBlank()
     val currentSearchQuery by rememberUpdatedState(searchQuery)
     val currentVisibleItems by rememberUpdatedState(visibleItems)
+    val currentOnFirstVisibleEditableNodeChanged by rememberUpdatedState(onFirstVisibleEditableNodeChanged)
     val depthStepPx = with(density) { INDENT_STEP_DP.toPx() }
 
     LaunchedEffect(isSearchFiltering) {
@@ -319,6 +334,16 @@ fun OutlinerEditorView(
         }
     }
 
+    LaunchedEffect(visibleItems, listState) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { it.index } }
+            .distinctUntilChanged()
+            .collect { indices ->
+                currentOnFirstVisibleEditableNodeChanged(
+                    resolveFirstVisibleEditableNodeId(currentVisibleItems, indices),
+                )
+            }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -371,6 +396,7 @@ fun OutlinerEditorView(
                         }
                     },
                     onContentMutated = onContentMutated,
+                    onDoubleTapNode = onDoubleTapNode,
                 )
             }
         }
@@ -448,6 +474,7 @@ fun OutlinerEditorView(
                         },
                         onContentMutated = onContentMutated,
                         onSwitchToRichTextForRawBlock = onSwitchToRichTextForRawBlock,
+                        onDoubleTapNode = onDoubleTapNode,
                         onStartDrag = { handleCoords, startOffset ->
                             if (readOnly || currentSearchQuery.isNotBlank()) return@OutlineRow
                             val itemsSnapshot = currentVisibleItems
@@ -778,9 +805,11 @@ private fun ZoomedRootHeader(
     onNoteFocusGain: () -> Unit,
     onNoteBlur: (String) -> Unit,
     onContentMutated: () -> Unit,
+    onDoubleTapNode: (String) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isFocusedNode = !readOnly && state.focusedNodeId == node.id && node.rawBlock == null
+    val currentOnDoubleTapNode by rememberUpdatedState(onDoubleTapNode)
     val titleStyle = zoomedRootTextStyle(
         headingLevel = node.headingLevel,
         checked = node.taskState == OutlineTaskState.Checked,
@@ -846,7 +875,11 @@ private fun ZoomedRootHeader(
                                         controller.focusNode(node.id, node.text.length, node.text.length)
                                     }
                                 } else {
-                                    mod
+                                    mod.pointerInput(readOnly, node.id) {
+                                        detectTapGestures(
+                                            onDoubleTap = { currentOnDoubleTapNode(node.id) },
+                                        )
+                                    }
                                 }
                             }
                             .padding(vertical = 2.dp),
@@ -953,6 +986,7 @@ private fun OutlineRow(
     onNoteBlur: (String, String) -> Unit,
     onContentMutated: () -> Unit,
     onSwitchToRichTextForRawBlock: () -> Unit,
+    onDoubleTapNode: (String) -> Unit,
     onStartDrag: (LayoutCoordinates?, Offset) -> Unit,
     onDragDelta: (Offset) -> Unit,
     onEndDrag: (commit: Boolean) -> Unit,
@@ -962,6 +996,7 @@ private fun OutlineRow(
     val guideColor = colorScheme.outlineVariant.copy(alpha = 0.45f)
     val isFocusedNode = !readOnly && state.focusedNodeId == node.id && node.rawBlock == null
     val canDrag = !readOnly && !isSearchFiltering && node.id != state.zoomedRootId
+    val currentOnDoubleTapNode by rememberUpdatedState(onDoubleTapNode)
 
     val rowBg = when {
         isActiveSearchMatch -> colorScheme.primaryContainer.copy(alpha = 0.48f)
@@ -1172,7 +1207,11 @@ private fun OutlineRow(
                                         controller.focusNode(node.id, node.text.length, node.text.length)
                                     }
                                 } else {
-                                    mod
+                                    mod.pointerInput(readOnly, node.id) {
+                                        detectTapGestures(
+                                            onDoubleTap = { currentOnDoubleTapNode(node.id) },
+                                        )
+                                    }
                                 }
                             }
                             .padding(vertical = 2.dp),

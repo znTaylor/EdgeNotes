@@ -391,4 +391,16 @@ class OutlinerEditorDragTest {
             )
         }
     }
+
+    @Test
+    fun resolveFirstVisibleEditableNodeIdSkipsRawBlocksAndSentinels() {
+        val controller = OutlineController()
+        controller.load("```kotlin\ncode()\n```\n- 第一行\n- 第二行")
+        val items = controller.visibleItems()
+        val firstEditableId = items[1].node.id
+
+        assertEquals(firstEditableId, resolveFirstVisibleEditableNodeId(items, listOf(0, 1, 2, 3)))
+        assertNull(resolveFirstVisibleEditableNodeId(items, listOf(0, 3, 4))) // 0 is rawBlock; 3,4 are footer sentinels
+        assertNull(resolveFirstVisibleEditableNodeId(emptyList(), listOf(0, 1)))
+    }
 }

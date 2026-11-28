@@ -35,6 +35,16 @@ data class OutlineState(
 )
 
 /**
+ * Normalized non-blank text selection range inside a single editable [OutlineNode].
+ */
+data class OutlineTextSelection(
+    val nodeId: String,
+    val start: Int,
+    val end: Int,
+    val text: String,
+)
+
+/**
  * Pure Kotlin Mubu-style outliner state machine with 80-step undo/redo,
  * typing coalescing, zoomed subtree breadcrumbs, and atomic drag reorder.
  */
@@ -780,6 +790,69 @@ class OutlineController(
     }
 
     /**
+     * Returns the normalized non-blank text selection for the currently focused editable node,
+     * or `null` if no non-blank range is selected.
+     */
+    fun currentTextSelection(): OutlineTextSelection? {
+        val nodeId = state.focusedNodeId ?: return null
+        val node = findNode(state.doc.roots, nodeId) ?: return null
+        if (node.rawBlock != null) return null
+
+        val len = node.text.length
+        val start = minOf(state.selectionStart, state.selectionEnd).coerceIn(0, len)
+        val end = maxOf(state.selectionStart, state.selectionEnd).coerceIn(0, len)
+        if (start >= end) return null
+
+        val sub = node.text.substring(start, end)
+        if (sub.isBlank()) return null
+
+        return OutlineTextSelection(
+            nodeId = nodeId,
+            start = start,
+            end = end,
+            text = sub,
+        )
+    }
+
+    /**
+     * Replaces (or appends after when [append] is `true`) the `[start, end)` range of [nodeId]
+     * with newline-collapsed [replacement], pushing an undo snapshot and moving the caret.
+     */
+    fun replaceSelection(
+        nodeId: String,
+        start: Int,
+        end: Int,
+        replacement: String,
+        append: Boolean = false,
+    ): Boolean {
+        val node = findNode(state.doc.roots, nodeId) ?: return false
+        if (node.rawBlock != null) return false
+
+        val len = node.text.length
+        val safeStart = minOf(start, end).coerceIn(0, len)
+        val safeEnd = maxOf(start, end).coerceIn(0, len)
+        if (safeStart >= safeEnd) return false
+
+        val normalized = replacement.trim().replace(NEWLINE_RUN_REGEX, " ")
+        if (normalized.isEmpty()) return false
+
+        val insertPos = if (append) safeEnd else safeStart
+        val newText = node.text.substring(0, insertPos) + normalized + node.text.substring(safeEnd)
+        val caret = insertPos + normalized.length
+
+        pushStructuralUndo()
+        val updatedRoots = updateNode(state.doc.roots, nodeId) { it.copy(text = newText) }
+        emitState(
+            doc = OutlineDocument(updatedRoots),
+            focusedNodeId = nodeId,
+            selectionStart = caret,
+            selectionEnd = caret,
+            dirty = true,
+        )
+        return true
+    }
+
+    /**
      * Zooms into [nodeId]'s subtree (or `null` for the whole document) without marking dirty.
      */
     fun zoomTo(nodeId: String?) {
@@ -1360,5 +1433,9 @@ class OutlineController(
             }
         }
         return if (changed) mapped else nodes
+    }
+
+    private companion object {
+        val NEWLINE_RUN_REGEX = Regex("[\\r\\n]+")
     }
 }

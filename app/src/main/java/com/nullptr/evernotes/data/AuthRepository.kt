@@ -8,6 +8,12 @@ import com.nullptr.evernotes.data.api.LoginMfaInput
 import com.nullptr.evernotes.data.api.MfaChallenge
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.session.SessionStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 sealed interface LoginResult {
     data class Success(val session: Session) : LoginResult
@@ -21,6 +27,7 @@ class AuthRepository(
     private val ensureLocalWorkspace: suspend () -> Unit = {},
     private val cancelBackgroundSync: () -> Unit = {},
     private val clearRemoteCache: () -> Unit = {},
+    private val backgroundScope: CoroutineScope? = null,
 ) {
     /** Checks that the URL is an EdgeEver instance before asking for credentials. */
     suspend fun checkInstance(baseUrl: String): String {
@@ -73,26 +80,83 @@ class AuthRepository(
     }
 
     /** Switches to or initializes the on-device local workspace without contacting any remote server. */
-    suspend fun enterLocalMode(): Session {
-        val current = sessions.session.value
-        if (current != null && !current.isLocal) {
-            runCatching { clientFor(current).logout() }
-            clearRemoteCache()
-        }
-        cancelBackgroundSync()
-        ensureLocalWorkspace()
-        val localSession = Session.local()
-        sessions.save(localSession)
-        return localSession
-    }
+    suspend fun enterLocalMode(): Session = switchToLocalSession(
+        currentSession = sessions.session.value,
+        cancelBackgroundSync = cancelBackgroundSync,
+        ensureLocalWorkspace = ensureLocalWorkspace,
+        clearRemoteCache = clearRemoteCache,
+        saveSession = sessions::save,
+        revokeCloudAsync = { previousCloud ->
+            revokeCloudSessionAsync(previousCloud, clientFor, backgroundScope)
+        },
+    )
 
     /** Revokes the server session (best effort) and forgets it locally. Local notes stay on the device. */
     suspend fun logout() {
-        val session = sessions.session.value ?: return
-        if (!session.isLocal) {
-            runCatching { clientFor(session).logout() }
+        performLogout(
+            currentSession = sessions.session.value,
+            cancelBackgroundSync = cancelBackgroundSync,
+            clearSession = sessions::clear,
+            revokeCloudAsync = { session ->
+                revokeCloudSessionAsync(session, clientFor, backgroundScope)
+            },
+        )
+    }
+
+    internal companion object {
+        internal suspend fun switchToLocalSession(
+            currentSession: Session?,
+            cancelBackgroundSync: () -> Unit,
+            ensureLocalWorkspace: suspend () -> Unit,
+            clearRemoteCache: () -> Unit,
+            saveSession: (Session) -> Unit,
+            revokeCloudAsync: (Session) -> Unit,
+        ): Session {
+            val previousCloud = currentSession?.takeUnless { it.isLocal }
+            cancelBackgroundSync()
+            ensureLocalWorkspace()
+            if (previousCloud != null) {
+                clearRemoteCache()
+            }
+            val localSession = Session.local()
+            saveSession(localSession)
+            if (previousCloud != null) {
+                revokeCloudAsync(previousCloud)
+            }
+            return localSession
         }
-        sessions.clear()
-        cancelBackgroundSync()
+
+        internal suspend fun performLogout(
+            currentSession: Session?,
+            cancelBackgroundSync: () -> Unit,
+            clearSession: () -> Unit,
+            revokeCloudAsync: (Session) -> Unit,
+        ) {
+            val session = currentSession ?: return
+            cancelBackgroundSync()
+            clearSession()
+            if (!session.isLocal) {
+                revokeCloudAsync(session)
+            }
+        }
+
+        internal fun revokeCloudSessionAsync(
+            session: Session,
+            clientFor: (Session) -> ApiClient,
+            scope: CoroutineScope? = null,
+        ): Job {
+            val fallbackJob = if (scope == null) SupervisorJob() else null
+            val targetScope = scope ?: CoroutineScope(fallbackJob!! + Dispatchers.IO)
+            val job = targetScope.launch {
+                try {
+                    clientFor(session).logout()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Throwable) {
+                }
+            }
+            fallbackJob?.complete()
+            return job
+        }
     }
 }

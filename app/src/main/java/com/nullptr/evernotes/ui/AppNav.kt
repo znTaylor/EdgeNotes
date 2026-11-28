@@ -53,6 +53,9 @@ internal fun resolveScopeTransitionTarget(shownScope: String?, activeScope: Stri
 
 internal fun shouldBlockCompanionRoute(session: Session?): Boolean = session?.isLocal == true
 
+internal fun canPopBackStackEntry(currentEntryId: String?, targetEntryId: String): Boolean =
+    currentEntryId != null && currentEntryId == targetEntryId
+
 @Composable
 fun AppNav(container: AppContainer, nav: NavHostController = rememberNavController()) {
     val session by container.sessions.session.collectAsState()
@@ -70,10 +73,14 @@ fun AppNav(container: AppContainer, nav: NavHostController = rememberNavControll
         composable<LoginRoute> {
             LoginScreen(viewModel { LoginViewModel(container) })
         }
-        composable<CloudLoginRoute> {
+        composable<CloudLoginRoute> { entry ->
             LoginScreen(
                 vm = viewModel { LoginViewModel(container, directCloudLogin = true) },
-                onNavigateBack = { nav.popBackStack() },
+                onNavigateBack = {
+                    if (canPopBackStackEntry(nav.currentBackStackEntry?.id, entry.id)) {
+                        nav.popBackStack()
+                    }
+                },
             )
         }
         composable<HomeRoute> {
@@ -103,7 +110,11 @@ fun AppNav(container: AppContainer, nav: NavHostController = rememberNavControll
         }
         composable<CompanionRoute> { entry ->
             if (shouldBlockCompanionRoute(session) || shouldBlockCompanionRoute(container.sessions.session.value)) {
-                LaunchedEffect(Unit) { nav.popBackStack() }
+                LaunchedEffect(Unit) {
+                    if (canPopBackStackEntry(nav.currentBackStackEntry?.id, entry.id)) {
+                        nav.popBackStack()
+                    }
+                }
                 return@composable
             }
             val route = entry.toRoute<CompanionRoute>()

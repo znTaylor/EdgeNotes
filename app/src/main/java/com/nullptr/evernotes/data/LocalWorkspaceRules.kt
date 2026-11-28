@@ -48,12 +48,14 @@ object LocalWorkspaceRules {
     }
 
     fun renameTagInList(tags: List<String>, oldTag: String, newTag: String): List<String>? {
-        if (oldTag.isBlank()) return null
+        val normalizedNew = MemoTags.normalize(listOf(newTag))
+        if (oldTag.isBlank() || normalizedNew.isEmpty()) return null
+        val replacement = normalizedNew.first()
         var matched = false
         val mapped = tags.map { tag ->
             if (MemoTags.hasExactTag(listOf(tag), oldTag)) {
                 matched = true
-                newTag
+                replacement
             } else {
                 tag
             }

@@ -2,6 +2,7 @@ package com.nullptr.evernotes.data
 
 import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.data.api.ApiClient
+import com.nullptr.evernotes.data.api.ApiException
 import com.nullptr.evernotes.data.api.AuthUser
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.SyncCoordinator
@@ -156,5 +157,21 @@ class LocalModeIsolationTest {
                 Session("https://notes.example.com", "tok", AuthUser("u1", "admin")),
             ),
         )
+    }
+
+    @Test
+    fun syncCoordinatorSuppressesBackgroundRetryInLocalOrSignedOutSession() {
+        val cloud = Session("https://notes.example.com", "tok", AuthUser("u1", "admin"))
+        val ioErr = IOException("network reset")
+        val apiErr = ApiException(500, "internal", "boom")
+
+        assertFalse(SyncCoordinator.shouldScheduleBackgroundRetry(Session.local(), ioErr))
+        assertFalse(SyncCoordinator.shouldScheduleBackgroundRetry(Session.local(), null))
+        assertFalse(SyncCoordinator.shouldScheduleBackgroundRetry(null, ioErr))
+        assertFalse(SyncCoordinator.shouldScheduleBackgroundRetry(null, null))
+        assertTrue(SyncCoordinator.shouldScheduleBackgroundRetry(cloud, ioErr))
+        assertTrue(SyncCoordinator.shouldScheduleBackgroundRetry(cloud, null))
+        assertFalse(SyncCoordinator.shouldScheduleBackgroundRetry(cloud, apiErr))
+        assertFalse(SyncCoordinator.shouldScheduleBackgroundRetry(cloud, IllegalStateException("bad")))
     }
 }

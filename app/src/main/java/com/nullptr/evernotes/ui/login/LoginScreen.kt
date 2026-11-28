@@ -68,8 +68,115 @@ import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.ui.common.ModernSecureTextField
 import com.nullptr.evernotes.ui.common.ModernTextField
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+internal data class LoginFormState(
+    val step: LoginStep = LoginStep.ChooseMode,
+    val busy: Boolean = false,
+    val error: String? = null,
+    val mfa: Pair<String, MfaChallenge>? = null,
+    val code: String = "",
+    val useRecoveryCode: Boolean = false,
+)
+
+internal class LoginFormController(
+    private val scope: CoroutineScope,
+    initialState: LoginFormState = LoginFormState(),
+    private val onStateChanged: (LoginFormState) -> Unit = {},
+) {
+    var state: LoginFormState = initialState
+        private set
+    var actionToken: Long = 0L
+        private set
+    private var activeJob: Job? = null
+
+    private fun updateState(transform: LoginFormState.() -> LoginFormState) {
+        state = state.transform()
+        onStateChanged(state)
+    }
+
+    fun selectCloudMode() {
+        if (state.busy) return
+        updateState { copy(step = LoginStep.CloudForm, error = null) }
+    }
+
+    private fun cancelActiveAuthAction() {
+        actionToken++
+        activeJob?.cancel()
+        activeJob = null
+    }
+
+    private fun resetMfaAndCancel(nextStep: LoginStep = state.step) {
+        cancelActiveAuthAction()
+        updateState {
+            copy(
+                step = nextStep,
+                busy = false,
+                error = null,
+                mfa = null,
+                code = "",
+                useRecoveryCode = false,
+            )
+        }
+    }
+
+    fun backToModeChoice() = resetMfaAndCancel(nextStep = LoginStep.ChooseMode)
+
+    fun cancelMfa() = resetMfaAndCancel()
+
+    fun setCode(value: String) {
+        updateState { copy(code = value) }
+    }
+
+    fun setUseRecoveryCode(value: Boolean) {
+        updateState { copy(useRecoveryCode = value) }
+    }
+
+    fun setError(message: String?) {
+        updateState { copy(error = message) }
+    }
+
+    fun clearCode() {
+        updateState { copy(code = "") }
+    }
+
+    fun setMfaIfActive(token: Long, challenge: Pair<String, MfaChallenge>) {
+        if (actionToken == token) {
+            updateState { copy(mfa = challenge) }
+        }
+    }
+
+    fun launchAuthAction(
+        onError: (Exception) -> String,
+        block: suspend (token: Long) -> Unit,
+    ): Job? {
+        if (state.busy) return null
+        val token = ++actionToken
+        updateState { copy(busy = true, error = null) }
+        val job = scope.launch {
+            try {
+                block(token)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (actionToken == token) {
+                    updateState { copy(error = onError(e)) }
+                }
+            } finally {
+                if (actionToken == token) {
+                    activeJob = null
+                    updateState { copy(busy = false) }
+                }
+            }
+        }
+        if (actionToken == token && job.isActive) {
+            activeJob = job
+        }
+        return job
+    }
+}
 
 internal enum class CloudFormBackAction {
     CancelMfa,
@@ -106,49 +213,43 @@ class LoginViewModel(
     var baseUrl by mutableStateOf(container.sessions.lastBaseUrl.orEmpty())
     var username by mutableStateOf(container.sessions.lastUsername ?: "admin")
     val password = TextFieldState()
-    var code by mutableStateOf("")
-    var useRecoveryCode by mutableStateOf(false)
-    var step by mutableStateOf(LoginStep.ChooseMode)
-        private set
-    var busy by mutableStateOf(false)
-        private set
-    var error by mutableStateOf<String?>(null)
-        private set
-    var mfa by mutableStateOf<Pair<String, MfaChallenge>?>(null)
-        private set
 
-    private var activeJob: Job? = null
-    private var actionToken = 0L
+    private val controller: LoginFormController
+    private var uiState by mutableStateOf(LoginFormState())
+
+    val step: LoginStep get() = uiState.step
+    val busy: Boolean get() = uiState.busy
+    val error: String? get() = uiState.error
+    val mfa: Pair<String, MfaChallenge>? get() = uiState.mfa
+    var code: String
+        get() = uiState.code
+        set(value) = controller.setCode(value)
+    var useRecoveryCode: Boolean
+        get() = uiState.useRecoveryCode
+        set(value) = controller.setUseRecoveryCode(value)
 
     init {
         val endedReason = container.sessionEndedReason.value
-        step = LocalWorkspaceRules.resolveInitialLoginStep(
+        val initialStep = LocalWorkspaceRules.resolveInitialLoginStep(
             hasSessionEndedReason = endedReason != null,
             directCloudLogin = directCloudLogin,
         )
-        error = endedReason
         container.consumeSessionEndedReason()
+        val initial = LoginFormState(step = initialStep, error = endedReason)
+        uiState = initial
+        controller = LoginFormController(
+            scope = viewModelScope,
+            initialState = initial,
+            onStateChanged = { uiState = it },
+        )
     }
 
-    fun selectCloudMode() {
-        if (busy) return
-        step = LoginStep.CloudForm
-        error = null
-    }
+    fun selectCloudMode() = controller.selectCloudMode()
 
-    fun backToModeChoice() {
-        actionToken++
-        activeJob?.cancel()
-        activeJob = null
-        busy = false
-        mfa = null
-        code = ""
-        error = null
-        step = LoginStep.ChooseMode
-    }
+    fun backToModeChoice() = controller.backToModeChoice()
 
     fun enterLocalMode() {
-        launchAuthAction {
+        controller.launchAuthAction(onError = ::describe) {
             container.auth.enterLocalMode()
         }
     }
@@ -157,14 +258,14 @@ class LoginViewModel(
         if (busy) return
         val pending = mfa
         if (pending == null && (baseUrl.isBlank() || username.isBlank() || password.text.isEmpty())) {
-            error = "请填写服务器地址、用户名和密码"
+            controller.setError("请填写服务器地址、用户名和密码")
             return
         }
         if (pending != null && code.isBlank()) {
-            error = if (useRecoveryCode) "请输入恢复码" else "请输入 6 位验证码"
+            controller.setError(if (useRecoveryCode) "请输入恢复码" else "请输入 6 位验证码")
             return
         }
-        launchAuthAction(
+        controller.launchAuthAction(
             onError = { e ->
                 when {
                     e is com.nullptr.evernotes.data.api.ApiException && e.status == 401 && pending == null -> "用户名或密码错误"
@@ -174,52 +275,24 @@ class LoginViewModel(
                     else -> describe(e)
                 }
             },
-        ) {
+        ) { token ->
             if (pending == null) {
                 when (val result = container.auth.login(baseUrl, username, password.text.toString())) {
-                    is LoginResult.Success -> onLoggedIn()
-                    is LoginResult.NeedsMfa -> mfa = result.baseUrl to result.challenge
+                    is LoginResult.Success -> if (controller.actionToken == token) onLoggedIn()
+                    is LoginResult.NeedsMfa -> controller.setMfaIfActive(token, result.baseUrl to result.challenge)
                 }
             } else {
                 container.auth.completeMfa(pending.first, pending.second, code, useRecoveryCode, username)
-                onLoggedIn()
+                if (controller.actionToken == token) onLoggedIn()
             }
         }
     }
 
-    private fun launchAuthAction(
-        onError: (Exception) -> String = ::describe,
-        block: suspend () -> Unit,
-    ) {
-        if (busy) return
-        val token = ++actionToken
-        busy = true
-        error = null
-        activeJob = viewModelScope.launch {
-            try {
-                block()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (actionToken == token) error = onError(e)
-            } finally {
-                if (actionToken == token) {
-                    busy = false
-                    activeJob = null
-                }
-            }
-        }
-    }
-
-    fun cancelMfa() {
-        mfa = null
-        code = ""
-        error = null
-    }
+    fun cancelMfa() = controller.cancelMfa()
 
     private fun onLoggedIn() {
         password.clearText()
-        code = ""
+        controller.clearCode()
         container.sync.requestSync(0)
     }
 }

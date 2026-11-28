@@ -25,6 +25,14 @@ class LocalWorkspaceRulesTest {
         assertEquals("nb_1", LocalWorkspaceRules.resolveRestoreNotebookId("nb_1", existing))
         assertEquals("local_inbox", LocalWorkspaceRules.resolveRestoreNotebookId("nb_deleted", existing))
         assertEquals("local_inbox", LocalWorkspaceRules.resolveRestoreNotebookId("", existing))
+        assertEquals(
+            "custom_inbox",
+            LocalWorkspaceRules.resolveRestoreNotebookId("nb_deleted", existing, fallbackInboxId = "custom_inbox"),
+        )
+        assertEquals(
+            "nb_1",
+            LocalWorkspaceRules.resolveRestoreNotebookId("nb_1", existing, fallbackInboxId = "custom_inbox"),
+        )
     }
 
     @Test
@@ -34,6 +42,11 @@ class LocalWorkspaceRulesTest {
             LocalWorkspaceRules.renameTagInList(listOf("work", "Project", "daily"), "Work", "project"),
         )
         assertNull(LocalWorkspaceRules.renameTagInList(listOf("daily"), "Work", "project"))
+        assertNull(LocalWorkspaceRules.renameTagInList(listOf("work", "daily"), "Work", ""))
+        assertNull(LocalWorkspaceRules.renameTagInList(listOf("work", "daily"), "Work", "   "))
+        assertNull(LocalWorkspaceRules.renameTagInList(listOf("work", "daily"), "Work", "#"))
+        assertNull(LocalWorkspaceRules.renameTagInList(listOf("work", "daily"), "Work", " ## "))
+        assertNull(LocalWorkspaceRules.renameTagInList(listOf("work", "daily"), "   ", "project"))
 
         assertEquals(
             listOf("daily"),

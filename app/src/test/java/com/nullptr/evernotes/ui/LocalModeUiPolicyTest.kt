@@ -133,6 +133,12 @@ class LocalModeUiPolicyTest {
         assertEquals(ShareTab.PublicLink, cloudSyncedPolicy.initialTab)
         assertFalse(cloudSyncedPolicy.isLocalOnlyMemo)
 
+        val cloudLocalHashPolicy = resolveShareExportUiPolicy(cloudSession, memoId = "m1", contentHash = "local:abc")
+        assertEquals("分享与导出", cloudLocalHashPolicy.title)
+        assertTrue(cloudLocalHashPolicy.showPublicLinkTab)
+        assertEquals(ShareTab.Export, cloudLocalHashPolicy.initialTab)
+        assertTrue(cloudLocalHashPolicy.isLocalOnlyMemo)
+
         assertEquals("暂无可用笔记本，请先在首页新建笔记本", resolveShareImportMissingNotebookError(isLocal = true))
         assertTrue(resolveShareImportMissingNotebookError(isLocal = false).contains("同步"))
 

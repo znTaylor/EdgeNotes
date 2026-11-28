@@ -134,7 +134,9 @@ class SyncCoordinator(
             val failed = pushed.failed + pushed.conflicted + again.failed + again.conflicted
             if (failed > 0) {
                 _state.update { it.copy(lastError = "有 $failed 条修改未能同步，可在设置中查看") }
-                scheduleBackgroundRetry()
+                if (shouldScheduleBackgroundRetry(sessions.session.value)) {
+                    scheduleBackgroundRetry()
+                }
             }
             failed == 0
         } catch (e: CancellationException) {
@@ -142,7 +144,9 @@ class SyncCoordinator(
         } catch (e: Exception) {
             Log.w(TAG, "sync failed", e)
             _state.update { it.copy(lastError = describe(e)) }
-            if (e is IOException && e !is ApiException) scheduleBackgroundRetry()
+            if (shouldScheduleBackgroundRetry(sessions.session.value, e)) {
+                scheduleBackgroundRetry()
+            }
             false
         } finally {
             _state.update { it.copy(running = false, progress = null) }
@@ -152,6 +156,10 @@ class SyncCoordinator(
     internal companion object {
         private const val TAG = "SyncCoordinator"
         fun shouldSkipSync(session: Session?): Boolean = session == null || session.isLocal
+        fun shouldScheduleBackgroundRetry(session: Session?, error: Throwable? = null): Boolean {
+            if (shouldSkipSync(session)) return false
+            return error == null || (error is IOException && error !is ApiException)
+        }
     }
 }
 

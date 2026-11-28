@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -62,6 +63,7 @@ import com.nullptr.evernotes.data.DefaultEditorMode
 import com.nullptr.evernotes.data.db.OutboxEntity
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.createPayload
+import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.data.sync.updatePayload
 import com.nullptr.evernotes.ui.common.ConflictResolutionDialog
 import com.nullptr.evernotes.ui.common.ModernGroupedSection
@@ -77,6 +79,7 @@ import com.nullptr.evernotes.ui.theme.resolveColorScheme
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.RadioButton
 import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.flatMapLatest
@@ -135,7 +138,7 @@ class SettingsViewModel(val container: AppContainer) : ViewModel() {
     fun selectDefaultEditorMode(mode: DefaultEditorMode) = container.uiPreferences.setDefaultEditorMode(mode)
 
     fun syncNow() {
-        if (session.value?.isLocal != false) return
+        if (switchingToLocal || session.value?.isLocal != false) return
         viewModelScope.launch { container.sync.syncNow(force = true) }
     }
 
@@ -163,14 +166,22 @@ class SettingsViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
-    private var switchingToLocal = false
+    var switchingToLocal by mutableStateOf(false)
+        private set
+    var switchError by mutableStateOf<String?>(null)
+        private set
 
     fun switchToLocalMode() {
-        if (switchingToLocal || session.value?.isLocal == true) return
+        if (switchingToLocal || session.value?.isLocal != false) return
         switchingToLocal = true
+        switchError = null
         viewModelScope.launch {
             try {
                 container.auth.enterLocalMode()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                switchError = describe(e)
             } finally {
                 switchingToLocal = false
             }
@@ -178,6 +189,7 @@ class SettingsViewModel(val container: AppContainer) : ViewModel() {
     }
 
     fun logout() {
+        if (switchingToLocal || session.value?.isLocal != false) return
         viewModelScope.launch {
             container.auth.logout()
             container.resourceCache.clear()
@@ -246,11 +258,27 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                         Line("角色", when (user?.role) { "owner" -> "所有者"; "admin" -> "管理员"; else -> "成员" })
                         OutlinedButton(
                             onClick = { confirmSwitchLocal = true },
-                            enabled = session != null,
+                            enabled = session != null && !vm.switchingToLocal,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("切换到本地模式")
+                            if (vm.switchingToLocal) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("正在切换到本地模式…")
+                            } else {
+                                Text("切换到本地模式")
+                            }
+                        }
+                        vm.switchError?.let { err ->
+                            Text(
+                                text = err,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                     }
                 }
@@ -311,7 +339,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                         sync.lastError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                         Button(
                             onClick = vm::syncNow,
-                            enabled = !sync.running,
+                            enabled = !sync.running && !vm.switchingToLocal,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -433,10 +461,18 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                 item {
                     OutlinedButton(
                         onClick = { confirmLogout = true },
+                        enabled = !vm.switchingToLocal,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("退出登录", color = MaterialTheme.colorScheme.error)
+                        Text(
+                            "退出登录",
+                            color = if (vm.switchingToLocal) {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                        )
                     }
                 }
             }

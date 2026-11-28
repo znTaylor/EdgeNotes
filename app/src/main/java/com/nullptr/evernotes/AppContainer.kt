@@ -117,6 +117,7 @@ class AppContainer(context: Context) {
         ensureLocalWorkspace = { notes.ensureLocalInbox() },
         cancelBackgroundSync = { SyncWorker.cancel(appContext) },
         clearRemoteCache = { resourceCache.clear() },
+        backgroundScope = appScope,
     )
     val ai = AiService(http, ::clientFor)
     val aiSkills = com.nullptr.evernotes.data.ai.AiSkillsStore(appContext)

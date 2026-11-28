@@ -1,12 +1,20 @@
 package com.nullptr.evernotes.ui
 
+import com.nullptr.evernotes.data.LoginStep
 import com.nullptr.evernotes.data.api.AuthUser
+import com.nullptr.evernotes.data.api.MfaChallenge
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.ui.companion.CompanionViewModel
 import com.nullptr.evernotes.ui.login.CloudFormBackAction
+import com.nullptr.evernotes.ui.login.LoginFormController
+import com.nullptr.evernotes.ui.login.LoginFormState
 import com.nullptr.evernotes.ui.login.resolveCloudFormBackAction
 import com.nullptr.evernotes.ui.login.resolveCloudFormBackLabel
 import com.nullptr.evernotes.ui.settings.resolveSettingsVisibility
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -102,5 +110,107 @@ class LocalModeNavigationRulesTest {
 
         val empty = resolveSettingsVisibility(null)
         assertFalse(empty.showCloudDialogs)
+    }
+
+    @Test
+    fun canPopBackStackEntryRequiresMatchingCurrentEntryId() {
+        assertTrue(canPopBackStackEntry("entry-1", "entry-1"))
+        assertFalse(canPopBackStackEntry("entry-2", "entry-1"))
+        assertFalse(canPopBackStackEntry(null, "entry-1"))
+    }
+
+    @Test
+    fun cancelMfaCancelsInFlightActionAndResetsRecoveryCodeAndBusyState() = runBlocking {
+        val challenge = MfaChallenge("tok_mfa", "totp")
+        val controller = LoginFormController(
+            scope = this,
+            initialState = LoginFormState(
+                step = LoginStep.CloudForm,
+                mfa = "https://notes.example.com" to challenge,
+                code = "ABCD-1234",
+                useRecoveryCode = true,
+                error = "old error",
+            ),
+        )
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var cancelledInBlock = false
+
+        val tokenBefore = controller.actionToken
+        val job = controller.launchAuthAction(onError = { "failed: ${it.message}" }) {
+            started.complete(Unit)
+            try {
+                release.await()
+            } catch (c: CancellationException) {
+                cancelledInBlock = true
+                throw c
+            }
+        }!!
+
+        started.await()
+        assertTrue(controller.state.busy)
+
+        controller.cancelMfa()
+        assertEquals(tokenBefore + 2, controller.actionToken)
+        assertFalse(controller.state.busy)
+        assertNull(controller.state.mfa)
+        assertEquals("", controller.state.code)
+        assertNull(controller.state.error)
+        assertFalse(controller.state.useRecoveryCode)
+        assertEquals(LoginStep.CloudForm, controller.state.step)
+
+        job.join()
+        assertTrue(job.isCancelled)
+        assertTrue(cancelledInBlock)
+
+        // Form remains unlocked and usable immediately after cancelling MFA.
+        var nextRan = false
+        val nextJob = controller.launchAuthAction(onError = { it.message ?: "err" }) {
+            nextRan = true
+        }!!
+        nextJob.join()
+        assertTrue(nextRan)
+        assertFalse(controller.state.busy)
+    }
+
+    @Test
+    fun backToModeChoiceCancelsInFlightActionAndResetsMfaAndRecoveryCode() = runBlocking {
+        val challenge = MfaChallenge("tok_mfa", "totp")
+        val controller = LoginFormController(
+            scope = this,
+            initialState = LoginFormState(
+                step = LoginStep.CloudForm,
+                mfa = "https://notes.example.com" to challenge,
+                code = "123456",
+                useRecoveryCode = true,
+                error = "stale error",
+            ),
+        )
+        val started = CompletableDeferred<Unit>()
+        val job = controller.launchAuthAction(onError = { "late error" }) {
+            started.complete(Unit)
+            try {
+                CompletableDeferred<Unit>().await()
+            } catch (_: Throwable) {
+                // Even if an underlying call swallows cancellation and throws a late exception,
+                // stale actionToken must prevent error/busy state from being overwritten.
+                throw IllegalStateException("late failure")
+            }
+        }!!
+
+        started.await()
+        controller.backToModeChoice()
+
+        assertEquals(LoginStep.ChooseMode, controller.state.step)
+        assertFalse(controller.state.busy)
+        assertNull(controller.state.mfa)
+        assertEquals("", controller.state.code)
+        assertNull(controller.state.error)
+        assertFalse(controller.state.useRecoveryCode)
+
+        yield()
+        job.join()
+        assertNull(controller.state.error)
+        assertFalse(controller.state.busy)
     }
 }

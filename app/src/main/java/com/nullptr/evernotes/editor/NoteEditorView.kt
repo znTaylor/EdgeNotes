@@ -84,6 +84,23 @@ internal fun parseCapturedEditorSelection(rawEvalResult: String?): AiEditorSelec
             .takeIf { it.markdown.isNotBlank() || it.text.isNotBlank() }
     }
 
+internal fun parseSelectionStateCaptured(body: JsonObject): AiEditorSelection? {
+    val raw = (body["capturedJson"] as? JsonPrimitive)?.contentOrNull ?: return null
+    return parseCapturedEditorSelection(raw)
+}
+
+internal fun resolveLiveOrLatchedSelection(
+    live: AiEditorSelection?,
+    latched: AiEditorSelection?,
+    latchedAtMs: Long,
+    nowMs: Long,
+    ttlMs: Long = NoteEditorView.LATCHED_SELECTION_TTL_MS,
+): AiEditorSelection? {
+    if (live != null) return live
+    if (latched != null && nowMs - latchedAtMs in 0L..ttlMs) return latched
+    return null
+}
+
 internal fun parseApplyFromViewerSnapshot(rawEvalResult: String?): Pair<String, String>? =
     parseEvalJsonObject(rawEvalResult) { obj ->
         val applied = (obj["applied"] as? JsonPrimitive)?.booleanOrNull
@@ -164,6 +181,13 @@ class NoteEditorView(
 
     private data class LatchedSelection(val selection: AiEditorSelection, val capturedAtMs: Long)
     private var latchedActionModeSelection: LatchedSelection? = null
+    private var liveCapturedSelection: LatchedSelection? = null
+    private var pendingCaptureTimeout: Runnable? = null
+
+    private fun clearSelectionLatches() {
+        latchedActionModeSelection = null
+        liveCapturedSelection = null
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private val assetLoader = WebViewAssetLoader.Builder()
@@ -218,7 +242,10 @@ class NoteEditorView(
                 isReady = true
                 listener?.onReady()
             }
-            "change" -> listener?.onChange(str("contentMarkdown"), str("contentJson"))
+            "change" -> {
+                clearSelectionLatches()
+                listener?.onChange(str("contentMarkdown"), str("contentJson"))
+            }
             "loadResource" -> resolveResource(str("requestId"), str("source"))
             "doubleTap" -> listener?.onDoubleTap()
             "pickImage" -> listener?.onPickImage()
@@ -230,7 +257,15 @@ class NoteEditorView(
             )
             "imageExportChunk", "imageExportComplete", "imageExportError" ->
                 listener?.onImageExportEvent(str("type"), body)
-            "selectionState" -> listener?.onSelectionStateChanged(parseEditorSelectionState(body))
+            "selectionState" -> {
+                val selectionState = parseEditorSelectionState(body)
+                if (selectionState.hasSelection) {
+                    parseSelectionStateCaptured(body)?.let { captured ->
+                        liveCapturedSelection = LatchedSelection(captured, System.currentTimeMillis())
+                    }
+                }
+                listener?.onSelectionStateChanged(selectionState)
+            }
             "error" -> {
                 Log.w(TAG, "editor error: ${str("message")}")
                 listener?.onError(str("message"))
@@ -254,13 +289,14 @@ class NoteEditorView(
     // Native → editor
 
     fun configure(mode: EditorContentSource.Mode, dark: Boolean, placeholder: String) {
-        latchedActionModeSelection = null
+        clearSelectionLatches()
         val options = buildConfigureOptionsJson(mode, dark, placeholder)
-        evaluateJavascript("window.EdgeEverEditor&&window.EdgeEverEditor.configure($options);", null)
+        evaluateJavascript("window.__edgenotesLastCaptured=null;window.EdgeEverEditor&&window.EdgeEverEditor.configure($options);", null)
     }
 
     fun setContent(decision: EditorContentSource.Decision) {
-        latchedActionModeSelection = null
+        clearSelectionLatches()
+        evaluateJavascript("window.__edgenotesLastCaptured=null;", null)
         callWithText(if (decision.useJson) "setDocumentFromJSON" else "setMarkdown", decision.payload)
     }
 
@@ -275,7 +311,7 @@ class NoteEditorView(
         placeholder: String,
         isNewEmptyNote: Boolean,
     ) {
-        latchedActionModeSelection = null
+        clearSelectionLatches()
         val optsB64 = buildConfigureOptionsJson(EditorContentSource.Mode.Editor, dark, placeholder)
             .toString()
             .toBase64()
@@ -290,6 +326,7 @@ class NoteEditorView(
                 return new TextDecoder('utf-8').decode(bytes);
               }
               try {
+                window.__edgenotesLastCaptured = null;
                 var ed = window.EdgeEverEditor;
                 if (!ed) return false;
                 var editorEl = document.getElementById('editor');
@@ -508,18 +545,33 @@ class NoteEditorView(
 
     /** Captures the non-empty editor selection (or viewer DOM fallback) and keeps its range in the JS runtime. */
     suspend fun captureSelection(): AiEditorSelection? = suspendCancellableCoroutine { cont ->
+        val now = System.currentTimeMillis()
         val latched = latchedActionModeSelection
         latchedActionModeSelection = null
-        if (latched != null && System.currentTimeMillis() - latched.capturedAtMs <= LATCHED_SELECTION_TTL_MS) {
+        if (latched != null && now - latched.capturedAtMs in 0L..LATCHED_SELECTION_TTL_MS) {
             cont.resume(latched.selection)
             return@suspendCancellableCoroutine
         }
+        val liveFallback = liveCapturedSelection
         if (!isReady) {
-            cont.resume(null)
+            cont.resume(
+                resolveLiveOrLatchedSelection(
+                    live = null,
+                    latched = liveFallback?.selection,
+                    latchedAtMs = liveFallback?.capturedAtMs ?: 0L,
+                    nowMs = now,
+                ),
+            )
             return@suspendCancellableCoroutine
         }
         evaluateJavascript(CAPTURE_SELECTION_JS) { value ->
-            if (cont.isActive) cont.resume(parseCapturedEditorSelection(value))
+            val resolved = resolveLiveOrLatchedSelection(
+                live = parseCapturedEditorSelection(value),
+                latched = liveFallback?.selection,
+                latchedAtMs = liveFallback?.capturedAtMs ?: 0L,
+                nowMs = System.currentTimeMillis(),
+            )
+            if (cont.isActive) cont.resume(resolved)
         }
     }
 
@@ -607,6 +659,7 @@ class NoteEditorView(
                       document.activeElement.blur();
                     }
                     if (applied) {
+                      window.__edgenotesLastCaptured = null;
                       var s = window.getSelection();
                       if (s && s.rangeCount > 0) s.removeAllRanges();
                     }
@@ -688,6 +741,7 @@ class NoteEditorView(
 
     private fun handleAskAiActionModeClick(mode: ActionMode?) {
         if (!isReady) {
+            latchedActionModeSelection = null
             listener?.onAskAiSelection()
             mode?.finish()
             return
@@ -696,7 +750,14 @@ class NoteEditorView(
         val finishAndNotify: (AiEditorSelection?) -> Unit = { captured ->
             if (!completed) {
                 completed = true
-                latchedActionModeSelection = captured?.let {
+                pendingCaptureTimeout = null
+                val resolved = resolveLiveOrLatchedSelection(
+                    live = captured,
+                    latched = liveCapturedSelection?.selection,
+                    latchedAtMs = liveCapturedSelection?.capturedAtMs ?: 0L,
+                    nowMs = System.currentTimeMillis(),
+                )
+                latchedActionModeSelection = resolved?.let {
                     LatchedSelection(it, System.currentTimeMillis())
                 }
                 listener?.onAskAiSelection()
@@ -704,6 +765,8 @@ class NoteEditorView(
             }
         }
         val timeout = Runnable { finishAndNotify(null) }
+        pendingCaptureTimeout?.let { main.removeCallbacks(it) }
+        pendingCaptureTimeout = timeout
         main.postDelayed(timeout, ACTION_MODE_CAPTURE_TIMEOUT_MS)
         evaluateJavascript(CAPTURE_SELECTION_JS) { value ->
             main.removeCallbacks(timeout)
@@ -844,7 +907,9 @@ class NoteEditorView(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        latchedActionModeSelection = null
+        pendingCaptureTimeout?.let { main.removeCallbacks(it) }
+        pendingCaptureTimeout = null
+        clearSelectionLatches()
         listener = null
     }
 
@@ -861,10 +926,10 @@ class NoteEditorView(
         internal const val MENU_ID_ASK_AI = 0x454E4149
         private const val ASK_AI_MENU_TITLE = "询问 AI"
         private const val ACTION_MODE_CAPTURE_TIMEOUT_MS = 500L
-        private const val LATCHED_SELECTION_TTL_MS = 2000L
+        internal const val LATCHED_SELECTION_TTL_MS = 3000L
 
         private const val CAPTURE_SELECTION_JS =
-            "(function(){try{var s=(window.EdgeEverEditor&&typeof window.EdgeEverEditor.captureSelection==='function')?window.EdgeEverEditor.captureSelection():null;if(s)return s;return (typeof window.__edgenotesCaptureDomSelectionFallback==='function')?window.__edgenotesCaptureDomSelectionFallback():null;}catch(_){return null;}})();"
+            "(function(){try{if(typeof window.__edgenotesCaptureLiveSelection==='function'){return window.__edgenotesCaptureLiveSelection(true);}var s=(window.EdgeEverEditor&&typeof window.EdgeEverEditor.captureSelection==='function')?window.EdgeEverEditor.captureSelection():null;if(s)return s;return (typeof window.__edgenotesCaptureDomSelectionFallback==='function')?window.__edgenotesCaptureDomSelectionFallback():null;}catch(_){return null;}})();"
 
         private val SHIM = """
             <script>
@@ -1058,37 +1123,23 @@ class NoteEditorView(
               var selTimer = null;
               var lastHasSelection = false;
               var lastCharCount = 0;
+              var lastCapturedJson = null;
 
-              function emitSelectionState() {
-                selTimer = null;
-                var hasSelection = false;
-                var charCount = 0;
+              function selectionMatchesDom(pmCapturedJson, domText) {
                 try {
-                  var pm = getPmEl();
-                  var sel = window.getSelection();
-                  if (pm && !pm.hidden && sel && sel.rangeCount > 0 && !sel.isCollapsed) {
-                    var range = sel.getRangeAt(0);
-                    if (!range.collapsed && pm.contains(range.commonAncestorContainer)) {
-                      var normalized = (sel.toString() || '').replace(/\s+/g, ' ').trim();
-                      charCount = normalized.length;
-                      hasSelection = charCount > 0;
-                    }
-                  }
+                  var obj = JSON.parse(pmCapturedJson);
+                  var pmNorm = ((obj && (obj.text || obj.markdown)) || '').replace(/\s+/g, '');
+                  var domNorm = (domText || '').replace(/\s+/g, '');
+                  if (!pmNorm) return false;
+                  if (!domNorm) return true;
+                  if (pmNorm === domNorm) return true;
+                  var pmSample = pmNorm.slice(0, Math.min(8, pmNorm.length));
+                  var domSample = domNorm.slice(0, Math.min(8, domNorm.length));
+                  return pmNorm.indexOf(domSample) !== -1 || domNorm.indexOf(pmSample) !== -1;
                 } catch (_) {
-                  hasSelection = false;
-                  charCount = 0;
-                }
-                if (hasSelection !== lastHasSelection || charCount !== lastCharCount) {
-                  lastHasSelection = hasSelection;
-                  lastCharCount = charCount;
-                  send({ type: 'selectionState', hasSelection: hasSelection, charCount: charCount });
+                  return false;
                 }
               }
-
-              document.addEventListener('selectionchange', function () {
-                if (selTimer) clearTimeout(selTimer);
-                selTimer = setTimeout(emitSelectionState, 80);
-              });
 
               window.__edgenotesCaptureDomSelectionFallback = function () {
                 try {
@@ -1104,6 +1155,87 @@ class NoteEditorView(
                   return null;
                 }
               };
+
+              window.__edgenotesCaptureLiveSelection = function (allowCachedFallback) {
+                try {
+                  var pm = getPmEl();
+                  var sel = window.getSelection();
+                  var hasDomSel = false;
+                  var domText = '';
+                  if (pm && !pm.hidden && sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+                    var range = sel.getRangeAt(0);
+                    if (!range.collapsed && pm.contains(range.commonAncestorContainer)) {
+                      domText = (sel.toString() || '').trim();
+                      hasDomSel = domText.length > 0;
+                    }
+                  }
+                  if (hasDomSel) {
+                    var captured = null;
+                    if (window.EdgeEverEditor && typeof window.EdgeEverEditor.captureSelection === 'function') {
+                      var pmCaptured = window.EdgeEverEditor.captureSelection();
+                      if (pmCaptured) {
+                        var isEditorMode = document.body && document.body.classList && document.body.classList.contains('editor-mode');
+                        if (isEditorMode || selectionMatchesDom(pmCaptured, domText)) {
+                          captured = pmCaptured;
+                        }
+                      }
+                    }
+                    if (!captured && typeof window.__edgenotesCaptureDomSelectionFallback === 'function') {
+                      captured = window.__edgenotesCaptureDomSelectionFallback();
+                    }
+                    if (captured) {
+                      window.__edgenotesLastCaptured = { raw: captured, ts: Date.now() };
+                      return captured;
+                    }
+                  }
+                  if (allowCachedFallback && window.__edgenotesLastCaptured && (Date.now() - window.__edgenotesLastCaptured.ts <= 3000)) {
+                    return window.__edgenotesLastCaptured.raw;
+                  }
+                } catch (_) {}
+                return null;
+              };
+
+              function emitSelectionState() {
+                selTimer = null;
+                var hasSelection = false;
+                var charCount = 0;
+                var capturedJson = null;
+                try {
+                  var pm = getPmEl();
+                  var sel = window.getSelection();
+                  if (pm && !pm.hidden && sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+                    var range = sel.getRangeAt(0);
+                    if (!range.collapsed && pm.contains(range.commonAncestorContainer)) {
+                      var normalized = (sel.toString() || '').replace(/\s+/g, ' ').trim();
+                      charCount = normalized.length;
+                      hasSelection = charCount > 0;
+                      if (hasSelection) {
+                        capturedJson = window.__edgenotesCaptureLiveSelection(false);
+                      }
+                    }
+                  }
+                } catch (_) {
+                  hasSelection = false;
+                  charCount = 0;
+                  capturedJson = null;
+                }
+                if (hasSelection !== lastHasSelection || charCount !== lastCharCount || (hasSelection && capturedJson !== lastCapturedJson)) {
+                  lastHasSelection = hasSelection;
+                  lastCharCount = charCount;
+                  lastCapturedJson = capturedJson;
+                  send({
+                    type: 'selectionState',
+                    hasSelection: hasSelection,
+                    charCount: charCount,
+                    capturedJson: capturedJson
+                  });
+                }
+              }
+
+              document.addEventListener('selectionchange', function () {
+                if (selTimer) clearTimeout(selTimer);
+                selTimer = setTimeout(emitSelectionState, 80);
+              });
             })();
             </script>
         """.trimIndent()

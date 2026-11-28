@@ -140,4 +140,32 @@ class NoteEditorBridgeHelperTest {
             resolveAskAiMenuSyncOp(canAskAi = false, itemExists = false),
         )
     }
+
+    @Test
+    fun parseSelectionStateCapturedAndResolveLiveOrLatchedFallbackWork() {
+        val capturedPayload = buildJsonObject {
+            put("hasSelection", true)
+            put("charCount", 4)
+            put("capturedJson", """{"from":2,"to":8,"markdown":"选中片段","text":"选中片段"}""")
+        }
+        val parsed = parseSelectionStateCaptured(capturedPayload)
+        assertEquals(
+            AiEditorSelection(from = 2, to = 8, markdown = "选中片段", text = "选中片段"),
+            parsed,
+        )
+        assertNull(parseSelectionStateCaptured(buildJsonObject { put("hasSelection", true) }))
+
+        val live = AiEditorSelection(from = 1, to = 5, markdown = "实时", text = "实时")
+        assertEquals(
+            live,
+            resolveLiveOrLatchedSelection(live = live, latched = parsed, latchedAtMs = 1_000L, nowMs = 2_000L, ttlMs = 3_000L),
+        )
+        assertEquals(
+            parsed,
+            resolveLiveOrLatchedSelection(live = null, latched = parsed, latchedAtMs = 1_000L, nowMs = 3_500L, ttlMs = 3_000L),
+        )
+        assertNull(
+            resolveLiveOrLatchedSelection(live = null, latched = parsed, latchedAtMs = 1_000L, nowMs = 5_000L, ttlMs = 3_000L),
+        )
+    }
 }

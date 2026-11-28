@@ -5,15 +5,18 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +82,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -208,6 +213,10 @@ fun AiAssistantSheet(
 
     val hasSelection = selection != null && (selection.markdown.isNotBlank() || selection.text.isNotBlank())
     var useSelection by remember(memoId, selection) { mutableStateOf(hasSelection) }
+    var selectionPreviewExpanded by remember(memoId, selection) { mutableStateOf(false) }
+    val selectedPreviewText = remember(selection) {
+        selection?.let { it.text.ifBlank { it.markdown } }?.trim().orEmpty()
+    }
     val activeSource = remember(useSelection, selection, noteMarkdown) {
         if (useSelection && selection != null) selection.markdown.ifBlank { selection.text }
         else noteMarkdown
@@ -496,7 +505,7 @@ fun AiAssistantSheet(
                 .imePadding()
                 .padding(bottom = 12.dp),
         ) {
-            // Header: Title + Scope Toggle + 1-Tap Model Switcher
+            // Header: Title + Companion + 1-Tap Model Switcher
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -515,19 +524,6 @@ fun AiAssistantSheet(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                if (hasSelection) {
-                    Spacer(Modifier.width(8.dp))
-                    FilterChip(
-                        selected = useSelection,
-                        onClick = { useSelection = !useSelection },
-                        label = {
-                            Text(
-                                text = if (useSelection) "选中 ${selectionChars} 字" else "整篇笔记",
-                                maxLines = 1,
-                            )
-                        },
-                    )
-                }
                 Spacer(Modifier.weight(1f))
                 if (onOpenCompanion != null) {
                     IconButton(
@@ -566,7 +562,7 @@ fun AiAssistantSheet(
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(120.dp),
+                                modifier = Modifier.widthIn(max = 136.dp),
                             )
                             if (selectableModels.isNotEmpty()) {
                                 Icon(
@@ -635,6 +631,76 @@ fun AiAssistantSheet(
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = { configReloadNonce += 1 }) { Text("重试") }
+                }
+            }
+
+            if (hasSelection) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (useSelection) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = if (useSelection) "已选内容 · ${selectionChars} 字" else "当前范围：整篇笔记（已保留选区）",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (useSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = if (useSelection) "改用整篇" else "切回选中",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { useSelection = !useSelection }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (useSelection && selectedPreviewText.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { selectionPreviewExpanded = !selectionPreviewExpanded }
+                                    .padding(vertical = 2.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = selectedPreviewText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = if (selectionPreviewExpanded) 12 else 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

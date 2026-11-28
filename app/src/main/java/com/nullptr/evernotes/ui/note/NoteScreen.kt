@@ -86,6 +86,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -188,6 +189,7 @@ fun NoteScreen(
     var aiSheetSourceMarkdown by remember { mutableStateOf("") }
     var aiSheetSelection by remember { mutableStateOf<AiEditorSelection?>(null) }
     var aiSheetOutlinerSelection by remember { mutableStateOf<OutlineTextSelection?>(null) }
+    var recentOutlineSelection by remember { mutableStateOf<Pair<OutlineTextSelection, Long>?>(null) }
     var richSelectionState by remember { mutableStateOf(EditorSelectionState()) }
     var firstVisibleOutlineNodeId by remember { mutableStateOf<String?>(null) }
     var openingAi by remember { mutableStateOf(false) }
@@ -367,8 +369,9 @@ fun NoteScreen(
         if (ready) editorView?.setThemeStyle(editorTheme)
     }
 
-    LaunchedEffect(vm.viewMode, vm.currentMemoId) {
+    LaunchedEffect(vm.viewMode, vm.currentMemoId, vm.editing) {
         richSelectionState = EditorSelectionState()
+        recentOutlineSelection = null
         if (vm.viewMode != NoteViewMode.Outliner) {
             firstVisibleOutlineNodeId = null
         }
@@ -475,7 +478,10 @@ fun NoteScreen(
         }
     }
 
-    fun openAiAssistant(preferSelection: Boolean = false) {
+    fun openAiAssistant(
+        preferSelection: Boolean = false,
+        preCapturedOutlineSelection: OutlineTextSelection? = null,
+    ) {
         val activeVm = currentVm
         val activeMemo = activeVm.memo
         if (openingAi || activeMemo == null || activeMemo.isDeleted) return
@@ -483,7 +489,10 @@ fun NoteScreen(
         scope.launch {
             try {
                 val outSel = if (activeVm.viewMode == NoteViewMode.Outliner && activeVm.editing) {
+                    val now = System.currentTimeMillis()
                     activeVm.outlineController.currentTextSelection()
+                        ?: preCapturedOutlineSelection
+                        ?: recentOutlineSelection?.takeIf { now - it.second in 0L..3000L }?.first
                 } else {
                     null
                 }
@@ -1119,8 +1128,13 @@ fun NoteScreen(
                     else -> 0
                 }
                 var lastFloatingSelectionCount by remember { mutableIntStateOf(0) }
-                if (floatingSelectionCount > 0) {
-                    lastFloatingSelectionCount = floatingSelectionCount
+                SideEffect {
+                    if (floatingSelectionCount > 0) {
+                        lastFloatingSelectionCount = floatingSelectionCount
+                    }
+                    if (activeOutlineSel != null) {
+                        recentOutlineSelection = activeOutlineSel to System.currentTimeMillis()
+                    }
                 }
                 val showFloatingAskAi = floatingSelectionCount > 0 &&
                     memo != null &&
@@ -1132,7 +1146,12 @@ fun NoteScreen(
                 FloatingAskAiPill(
                     visible = showFloatingAskAi,
                     charCount = lastFloatingSelectionCount,
-                    onClick = { openAiAssistant(preferSelection = true) },
+                    onClick = {
+                        openAiAssistant(
+                            preferSelection = true,
+                            preCapturedOutlineSelection = activeOutlineSel,
+                        )
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(

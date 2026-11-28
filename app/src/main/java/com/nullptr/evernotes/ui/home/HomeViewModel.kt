@@ -3,6 +3,7 @@ package com.nullptr.evernotes.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nullptr.evernotes.AppContainer
+import com.nullptr.evernotes.data.LocalWorkspaceRules
 import com.nullptr.evernotes.data.MemoTags
 import com.nullptr.evernotes.data.NotesRepository
 import com.nullptr.evernotes.data.TemplateSeed
@@ -37,10 +38,19 @@ sealed interface HomeSection {
     data object Trash : HomeSection
 }
 
+internal fun resolveHomeMissingNotebookMessage(isLocal: Boolean): String =
+    if (isLocal) "还没有笔记本，请在侧边栏新建一个笔记本。" else "还没有笔记本。请先同步，或在侧边栏新建一个笔记本。"
+
+internal fun shouldAllowHomeRefresh(session: Session?): Boolean =
+    session != null && !session.isLocal
+
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
     val repo: NotesRepository = container.notes
     val sessionState: StateFlow<Session?> = container.sessions.session
+    val isLocalMode: StateFlow<Boolean> = sessionState
+        .map { it?.isLocal == true }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, sessionState.value?.isLocal == true)
 
     val user = sessionState.map { it?.user }.stateIn(viewModelScope, SharingStarted.Eagerly, sessionState.value?.user)
     val baseUrl = sessionState.map { it?.baseUrl }.stateIn(viewModelScope, SharingStarted.Eagerly, sessionState.value?.baseUrl)
@@ -164,6 +174,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun refresh() {
+        if (!shouldAllowHomeRefresh(sessionState.value)) return
         viewModelScope.launch { container.sync.syncNow(force = true) }
     }
 
@@ -176,7 +187,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val s = sessionState.value ?: return
         val target = resolveTargetNotebookId()
         if (target == null) {
-            _messages.tryEmit("还没有笔记本。请先同步，或在侧边栏新建一个笔记本。")
+            _messages.tryEmit(resolveHomeMissingNotebookMessage(s.isLocal))
             return
         }
         val initialTags = selectedTag.value?.let { listOf(it) }.orEmpty()
@@ -188,9 +199,10 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
     fun createNoteFromTemplate(seed: TemplateSeed) {
         val s = sessionState.value ?: return
+        if (!LocalWorkspaceRules.capabilitiesFor(s).cloudTemplates) return
         val target = resolveTargetNotebookId()
         if (target == null) {
-            _messages.tryEmit("还没有笔记本。请先同步，或在侧边栏新建一个笔记本。")
+            _messages.tryEmit(resolveHomeMissingNotebookMessage(s.isLocal))
             return
         }
         viewModelScope.launch {

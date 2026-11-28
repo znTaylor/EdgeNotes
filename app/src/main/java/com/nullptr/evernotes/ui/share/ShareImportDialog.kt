@@ -104,6 +104,23 @@ private data class WebViewClipMessage(
     val message: String? = null,
 )
 
+internal fun resolveShareImportMissingNotebookError(isLocal: Boolean): String =
+    if (isLocal) "暂无可用笔记本，请先在首页新建笔记本" else "暂无可用笔记本，请先同步或新建笔记本"
+
+internal fun resolveShareImportImageProgress(
+    isLocal: Boolean,
+    isOnline: Boolean,
+    indexOneBased: Int,
+    total: Int,
+): String = when {
+    isLocal -> "正在保存图片 ($indexOneBased/$total)…"
+    isOnline -> "正在上传图片 ($indexOneBased/$total)…"
+    else -> "正在暂存离线图片 ($indexOneBased/$total)…"
+}
+
+internal fun resolveShareImportImagesHint(isLocal: Boolean, count: Int): String =
+    if (isLocal) "图片（$count 张，保存时自动压缩并保存到本机）" else "图片（$count 张，保存时自动压缩上传）"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShareImportDialog(
@@ -115,6 +132,7 @@ fun ShareImportDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isLocalMode = session.isLocal
     val notebooksFlow = remember(session.scope) { container.notes.notebooks(session.scope) }
     val tagsFlow = remember(session.scope) { container.notes.tags(session.scope) }
     val notebooks by notebooksFlow.collectAsState(initial = emptyList())
@@ -210,7 +228,7 @@ fun ShareImportDialog(
                                     ?: notebooks.firstOrNull { it.isInbox() }?.id
                                     ?: notebooks.firstOrNull()?.id
                                 if (targetNb == null) {
-                                    saveError = "暂无可用笔记本，请先同步或新建笔记本"
+                                    saveError = resolveShareImportMissingNotebookError(isLocalMode)
                                     return@TextButton
                                 }
                                 if (title.isBlank() && bodyMarkdown.isBlank() && remainingImages.isEmpty()) {
@@ -232,7 +250,7 @@ fun ShareImportDialog(
                                         var currentMemoId = created.id
                                         if (remainingImages.isNotEmpty()) {
                                             val compress = container.uiPreferences.compressImages.value
-                                            val isOnline = NotesRepository.isNetworkLikelyAvailable(context)
+                                            val isOnline = !isLocalMode && NotesRepository.isNetworkLikelyAvailable(context)
                                             val imageMarkdown = mutableListOf<String>()
                                             for ((index, img) in remainingImages.withIndex()) {
                                                 saveStatus = "正在处理图片 (${index + 1}/${remainingImages.size})…"
@@ -243,11 +261,12 @@ fun ShareImportDialog(
                                                     compressEnabled = compress,
                                                     stagingDir = container.resourceCache.stagingDir,
                                                 )
-                                                saveStatus = if (isOnline) {
-                                                    "正在上传图片 (${index + 1}/${remainingImages.size})…"
-                                                } else {
-                                                    "正在暂存离线图片 (${index + 1}/${remainingImages.size})…"
-                                                }
+                                                saveStatus = resolveShareImportImageProgress(
+                                                    isLocal = isLocalMode,
+                                                    isOnline = isOnline,
+                                                    indexOneBased = index + 1,
+                                                    total = remainingImages.size,
+                                                )
                                                 val inserted = container.notes.uploadOrStageResource(
                                                     session = session,
                                                     memoId = currentMemoId,
@@ -271,7 +290,9 @@ fun ShareImportDialog(
                                                 contentJson = null,
                                             )
                                         }
-                                        container.sync.requestSync(200)
+                                        if (!isLocalMode) {
+                                            container.sync.requestSync(200)
+                                        }
                                         onSaved(currentMemoId)
                                     } catch (e: Throwable) {
                                         saving = false
@@ -435,7 +456,7 @@ fun ShareImportDialog(
                     if (remainingImages.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            "图片（${remainingImages.size} 张，保存时自动压缩上传）",
+                            resolveShareImportImagesHint(isLocalMode, remainingImages.size),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

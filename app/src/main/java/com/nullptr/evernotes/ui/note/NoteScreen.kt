@@ -120,6 +120,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.BuildConfig
+import com.nullptr.evernotes.data.LocalWorkspaceRules
 import com.nullptr.evernotes.data.db.OutboxEntity
 import com.nullptr.evernotes.editor.AiEditorSelection
 import com.nullptr.evernotes.editor.EditorContentSource
@@ -154,6 +155,13 @@ import java.io.File
 private data class ImagePreviewState(val source: String, val alt: String)
 private data class PdfPreviewState(val file: File, val filename: String)
 
+internal fun resolveNotePermanentDeleteMessage(isLocal: Boolean): String =
+    if (isLocal) "彻底删除后无法恢复，确定删除吗？"
+    else "彻底删除后无法恢复（需联网），确定删除吗？"
+
+internal fun resolveNoteMissingMessage(isLocal: Boolean): String =
+    if (isLocal) "找不到这条笔记。" else "本地没有这条笔记，请先同步。"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteScreen(
@@ -168,6 +176,9 @@ fun NoteScreen(
     val editorTheme = LocalEditorThemeStyle.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val activeSession by container.sessions.session.collectAsState()
+    val caps = remember(activeSession) { LocalWorkspaceRules.capabilitiesFor(activeSession) }
+    val isLocalMode = activeSession?.isLocal == true
     val request by vm.request.collectAsState()
     val notebooks by vm.notebooks.collectAsState()
     val allTags by vm.allTags.collectAsState()
@@ -471,6 +482,7 @@ fun NoteScreen(
     val isLocalUnsynced = memo?.id?.startsWith("local:") == true
 
     fun openRevisions() {
+        if (!caps.revisions) return
         if (isLocalUnsynced) {
             vm.showMessage("本地草稿尚未同步到服务器，暂无历史版本")
         } else {
@@ -484,6 +496,7 @@ fun NoteScreen(
     ) {
         val activeVm = currentVm
         val activeMemo = activeVm.memo
+        if (!LocalWorkspaceRules.capabilitiesFor(activeVm.currentSession).aiAssistant) return
         if (openingAi || activeMemo == null || activeMemo.isDeleted) return
         openingAi = true
         scope.launch {
@@ -577,7 +590,7 @@ fun NoteScreen(
                             ) {
                                 Icon(Icons.Default.Search, contentDescription = "页内查找")
                             }
-                            if (!isTrashed) {
+                            if (!isTrashed && caps.aiAssistant) {
                                 IconButton(
                                     onClick = { openAiAssistant() },
                                     enabled = !openingAi && !vm.switchingMode,
@@ -588,7 +601,7 @@ fun NoteScreen(
                             }
                         }
                     } else if (vm.editing) {
-                        if (memo != null && !isTrashed) {
+                        if (memo != null && !isTrashed && caps.aiAssistant) {
                             IconButton(
                                 onClick = { openAiAssistant() },
                                 enabled = !openingAi && vm.uploadProgress == null && !vm.switchingMode,
@@ -605,7 +618,7 @@ fun NoteScreen(
                             ) {
                                 Icon(Icons.Default.AttachFile, contentDescription = "插入图片或附件")
                             }
-                        } else if (!isTrashed && vm.currentSession != null) {
+                        } else if (!isTrashed && caps.voiceTranscription) {
                             IconButton(
                                 onClick = { showVoiceSheet = true },
                                 enabled = vm.uploadProgress == null && !vm.switchingMode,
@@ -631,12 +644,14 @@ fun NoteScreen(
                             Icon(Icons.Default.Search, contentDescription = "页内查找")
                         }
                         if (!isTrashed) {
-                            IconButton(
-                                onClick = { openAiAssistant() },
-                                enabled = !openingAi && !vm.switchingMode,
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
+                            if (caps.aiAssistant) {
+                                IconButton(
+                                    onClick = { openAiAssistant() },
+                                    enabled = !openingAi && !vm.switchingMode,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = "AI 助手")
+                                }
                             }
                             IconButton(
                                 onClick = {
@@ -667,10 +682,12 @@ fun NoteScreen(
                                         text = { Text("恢复笔记") },
                                         onClick = { menu = false; vm.restoreFromTrash() },
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("历史版本") },
-                                        onClick = { menu = false; openRevisions() },
-                                    )
+                                    if (caps.revisions) {
+                                        DropdownMenuItem(
+                                            text = { Text("历史版本") },
+                                            onClick = { menu = false; openRevisions() },
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("彻底删除", color = MaterialTheme.colorScheme.error) },
                                         onClick = { menu = false; confirmPermanentDelete = true },
@@ -688,7 +705,7 @@ fun NoteScreen(
                                         text = { Text("分享与导出") },
                                         onClick = { menu = false; openShareSheet() },
                                     )
-                                    if (vm.currentSession != null) {
+                                    if (caps.voiceTranscription) {
                                         DropdownMenuItem(
                                             text = { Text("语音速记") },
                                             onClick = { menu = false; showVoiceSheet = true },
@@ -706,11 +723,13 @@ fun NoteScreen(
                                         text = { Text("编辑标签") },
                                         onClick = { menu = false; showTagPicker = true },
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("历史版本") },
-                                        onClick = { menu = false; openRevisions() },
-                                    )
-                                    if (!isLocalUnsynced) {
+                                    if (caps.revisions) {
+                                        DropdownMenuItem(
+                                            text = { Text("历史版本") },
+                                            onClick = { menu = false; openRevisions() },
+                                        )
+                                    }
+                                    if (caps.cloudTemplates && !isLocalUnsynced) {
                                         DropdownMenuItem(
                                             text = { Text("存为模板") },
                                             onClick = { menu = false; showSaveTemplateDialog = true },
@@ -832,7 +851,7 @@ fun NoteScreen(
                 }
             }
 
-            if (outboxItem?.status == OutboxEntity.STATUS_CONFLICT) {
+            if (!isLocalMode && outboxItem?.status == OutboxEntity.STATUS_CONFLICT) {
                 ModernBanner(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -892,7 +911,7 @@ fun NoteScreen(
             }
             if (vm.missing) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("本地没有这条笔记，请先同步。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(resolveNoteMissingMessage(isLocalMode), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 return@Column
             }
@@ -991,7 +1010,7 @@ fun NoteScreen(
                                     resourceLoader = { source ->
                                         val session = container.sessions.session.value ?: return@NoteEditorView null
                                         container.resourceCache.loadForWebView(
-                                            client = container.clientFor(session),
+                                            client = container.clientOrNull(session),
                                             http = container.http,
                                             pendingResources = container.pendingResources,
                                             scope = session.scope,
@@ -1008,7 +1027,7 @@ fun NoteScreen(
                                     )
                                     view.canAskAiSelection = {
                                         val m = currentVm.memo
-                                        m != null && !m.isDeleted && currentVm.currentSession != null
+                                        m != null && !m.isDeleted && LocalWorkspaceRules.capabilitiesFor(currentVm.currentSession).aiAssistant
                                     }
                                     view.listener = object : NoteEditorView.Listener {
                                         override fun onReady() { ready = true }
@@ -1136,10 +1155,10 @@ fun NoteScreen(
                         recentOutlineSelection = activeOutlineSel to System.currentTimeMillis()
                     }
                 }
-                val showFloatingAskAi = floatingSelectionCount > 0 &&
+                val showFloatingAskAi = caps.aiAssistant &&
+                    floatingSelectionCount > 0 &&
                     memo != null &&
                     !isTrashed &&
-                    vm.currentSession != null &&
                     !openingAi &&
                     !showAiSheet
 
@@ -1218,7 +1237,7 @@ fun NoteScreen(
                         }
                     },
                 )
-                if (currentVm.currentSession != null) {
+                if (caps.voiceTranscription) {
                     InsertOptionRow(
                         icon = Icons.Default.Mic,
                         title = "语音速记",
@@ -1246,7 +1265,6 @@ fun NoteScreen(
     }
 
     if (showTagPicker && memo != null) {
-        val session = vm.currentSession
         TagPickerSheet(
             initialTags = memo.tags,
             allTags = allTags,
@@ -1254,14 +1272,14 @@ fun NoteScreen(
                 vm.updateTags(newTags) { takeRichSnapshot() }
             },
             onDismiss = { showTagPicker = false },
-            onSuggestTags = if (session != null && !isTrashed) {
+            onSuggestTags = if (caps.aiTagSuggestions && !isTrashed) {
                 { vm.suggestAiTags { takeRichSnapshot() } }
             } else null,
         )
     }
 
     val sessionForAi = vm.currentSession
-    if (showAiSheet && memo != null && sessionForAi != null) {
+    if (caps.aiAssistant && showAiSheet && memo != null && sessionForAi != null) {
         AiAssistantSheet(
             container = container,
             session = sessionForAi,
@@ -1358,7 +1376,7 @@ fun NoteScreen(
         )
     }
 
-    if (showVoiceSheet && currentSession != null) {
+    if (caps.voiceTranscription && showVoiceSheet && currentSession != null) {
         VoiceNoteSheet(
             container = container,
             session = currentSession,
@@ -1376,7 +1394,7 @@ fun NoteScreen(
     }
 
     val activeConflict = outboxItem
-    if (showConflictDialog && currentSession != null && activeConflict != null) {
+    if (!isLocalMode && showConflictDialog && currentSession != null && activeConflict != null) {
         ConflictResolutionDialog(
             session = currentSession,
             item = activeConflict,
@@ -1388,7 +1406,7 @@ fun NoteScreen(
             onDismiss = { showConflictDialog = false },
         )
     }
-    if (showRevisions && memo != null && currentSession != null) {
+    if (caps.revisions && showRevisions && memo != null && currentSession != null) {
         RevisionsDialog(
             session = currentSession,
             memoId = vm.currentMemoId,
@@ -1400,7 +1418,7 @@ fun NoteScreen(
         )
     }
 
-    if (showSaveTemplateDialog && memo != null) {
+    if (caps.cloudTemplates && showSaveTemplateDialog && memo != null) {
         var tplName by remember(memo.id) { mutableStateOf(displayTitle(memo.title)) }
         var tplDesc by remember(memo.id) { mutableStateOf("") }
         AlertDialog(
@@ -1526,7 +1544,7 @@ fun NoteScreen(
                 vm.deleteResource(resTarget) { takeRichSnapshot() }
                 imagePreview = null
             },
-            onTranscribeAudio = if (!isTrashed && vm.readOnlyReason == null && currentSession != null) {
+            onTranscribeAudio = if (caps.voiceTranscription && !isTrashed && vm.readOnlyReason == null && currentSession != null) {
                 { resTarget, rawFile, mimeType ->
                     vm.transcribeResource(resTarget, rawFile, mimeType) { takeRichSnapshot() }
                 }
@@ -1554,7 +1572,7 @@ fun NoteScreen(
         AlertDialog(
             onDismissRequest = { confirmPermanentDelete = false },
             title = { Text("彻底删除笔记？") },
-            text = { Text("彻底删除后无法恢复（需联网），确定删除吗？") },
+            text = { Text(resolveNotePermanentDeleteMessage(isLocalMode)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmPermanentDelete = false

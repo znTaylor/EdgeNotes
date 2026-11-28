@@ -65,6 +65,7 @@ import androidx.core.content.FileProvider
 import com.nullptr.evernotes.ui.common.ModernTextField
 import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.BuildConfig
+import com.nullptr.evernotes.data.LocalWorkspaceRules
 import com.nullptr.evernotes.data.api.MemoDetail
 import com.nullptr.evernotes.data.api.MemoShare
 import com.nullptr.evernotes.data.api.ShareSlugValidator
@@ -90,9 +91,31 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-private enum class ShareTab(val label: String) {
+internal enum class ShareTab(val label: String) {
     PublicLink("公开链接"),
     Export("长图 / 导出"),
+}
+
+internal data class ShareExportUiPolicy(
+    val title: String,
+    val showPublicLinkTab: Boolean,
+    val initialTab: ShareTab,
+    val isLocalOnlyMemo: Boolean,
+)
+
+internal fun resolveShareExportUiPolicy(
+    session: Session,
+    memoId: String,
+    contentHash: String,
+): ShareExportUiPolicy {
+    val canPublicLink = LocalWorkspaceRules.capabilitiesFor(session).publicShareLink
+    val isLocalOnly = !canPublicLink || memoId.startsWith("local:") || contentHash.startsWith("local:")
+    return ShareExportUiPolicy(
+        title = if (canPublicLink) "分享与导出" else "导出笔记",
+        showPublicLinkTab = canPublicLink,
+        initialTab = if (isLocalOnly) ShareTab.Export else ShareTab.PublicLink,
+        isLocalOnlyMemo = isLocalOnly,
+    )
 }
 
 enum class ExportImageIntent { Share, Save }
@@ -133,13 +156,16 @@ fun ShareAndExportSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val api = remember(session) { container.clientFor(session) }
-    val isLocalOnly = memo.id.startsWith("local:") || memo.contentHash.startsWith("local:")
+    val policy = remember(session, memo.id, memo.contentHash) {
+        resolveShareExportUiPolicy(session, memo.id, memo.contentHash)
+    }
+    val api = remember(session) { container.clientOrNull(session) }
+    val isLocalOnly = policy.isLocalOnlyMemo
 
-    var tab by remember { mutableStateOf(if (isLocalOnly) ShareTab.Export else ShareTab.PublicLink) }
+    var tab by remember(session, memo.id) { mutableStateOf(policy.initialTab) }
 
     // Public Link state
-    var loadingShare by remember(memo.id) { mutableStateOf(!isLocalOnly) }
+    var loadingShare by remember(memo.id, isLocalOnly) { mutableStateOf(!isLocalOnly && api != null) }
     var mutatingShare by remember { mutableStateOf(false) }
     var share by remember(memo.id) { mutableStateOf<MemoShare?>(null) }
     var shareError by remember { mutableStateOf<String?>(null) }
@@ -147,14 +173,15 @@ fun ShareAndExportSheet(
     var passwordInput by remember { mutableStateOf("") }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(memo.id, isLocalOnly, reloadNonce) {
-        if (isLocalOnly) {
+    LaunchedEffect(memo.id, isLocalOnly, api, reloadNonce) {
+        val client = api
+        if (isLocalOnly || client == null) {
             loadingShare = false
             return@LaunchedEffect
         }
         loadingShare = true
         shareError = null
-        runCatching { api.getMemoShare(memo.id) }
+        runCatching { client.getMemoShare(memo.id) }
             .onSuccess { fetched ->
                 share = fetched
                 slugInput = fetched?.slug.orEmpty()
@@ -217,10 +244,11 @@ fun ShareAndExportSheet(
     }
 
     fun patchShare(patch: JsonObject) {
+        val client = api ?: return
         mutatingShare = true
         shareError = null
         scope.launch {
-            runCatching { api.updateMemoShare(memo.id, patch) }
+            runCatching { client.updateMemoShare(memo.id, patch) }
                 .onSuccess { updated ->
                     share = updated
                     slugInput = updated.slug.orEmpty()
@@ -287,19 +315,21 @@ fun ShareAndExportSheet(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
                 Text(
-                    text = "分享与导出",
+                    text = policy.title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                SingleChoiceSegmentedButtonRow {
-                    ShareTab.entries.forEachIndexed { idx, item ->
-                        SegmentedButton(
-                            selected = tab == item,
-                            onClick = { tab = item },
-                            shape = SegmentedButtonDefaults.itemShape(idx, ShareTab.entries.size),
-                            label = { Text(item.label) },
-                        )
+                if (policy.showPublicLinkTab) {
+                    SingleChoiceSegmentedButtonRow {
+                        ShareTab.entries.forEachIndexed { idx, item ->
+                            SegmentedButton(
+                                selected = tab == item,
+                                onClick = { tab = item },
+                                shape = SegmentedButtonDefaults.itemShape(idx, ShareTab.entries.size),
+                                label = { Text(item.label) },
+                            )
+                        }
                     }
                 }
             }
@@ -313,7 +343,7 @@ fun ShareAndExportSheet(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (tab == ShareTab.PublicLink) {
+                if (policy.showPublicLinkTab && tab == ShareTab.PublicLink) {
                     when {
                         isLocalOnly -> {
                             Surface(
@@ -364,18 +394,19 @@ fun ShareAndExportSheet(
                                     checked = current != null,
                                     enabled = !mutatingShare,
                                     onCheckedChange = { enable ->
+                                        val client = api ?: return@Switch
                                         mutatingShare = true
                                         shareError = null
                                         scope.launch {
                                             if (enable) {
-                                                runCatching { api.createMemoShare(memo.id) }
+                                                runCatching { client.createMemoShare(memo.id) }
                                                     .onSuccess {
                                                         share = it
                                                         slugInput = it.slug.orEmpty()
                                                     }
                                                     .onFailure { shareError = describe(it) }
                                             } else {
-                                                runCatching { api.revokeMemoShare(memo.id) }
+                                                runCatching { client.revokeMemoShare(memo.id) }
                                                     .onSuccess {
                                                         share = null
                                                         slugInput = ""

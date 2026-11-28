@@ -47,6 +47,9 @@ import com.nullptr.evernotes.data.api.TagSummary
 import com.nullptr.evernotes.ui.common.ModernSearchField
 import com.nullptr.evernotes.ui.common.ModernTextField
 
+internal fun resolveDeleteTagMessage(isLocal: Boolean): String =
+    if (isLocal) "将从所有未删除的笔记中移除这个标签。" else "将从服务器中所有未删除的笔记中移除这个标签（需联网）。"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TagFilterSheet(
@@ -56,6 +59,7 @@ fun TagFilterSheet(
     onRenameTag: (oldTag: String, newName: String) -> Unit,
     onDeleteTag: (String) -> Unit,
     onDismiss: () -> Unit,
+    isLocal: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var search by remember { mutableStateOf("") }
@@ -249,7 +253,7 @@ fun TagFilterSheet(
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             title = { Text("移除标签 #$target？") },
-            text = { Text("将从服务器中所有未删除的笔记中移除这个标签（需联网）。") },
+            text = { Text(resolveDeleteTagMessage(isLocal)) },
             confirmButton = {
                 TextButton(onClick = {
                     deleteTarget = null

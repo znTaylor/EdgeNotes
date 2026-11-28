@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+internal fun resolveResourceDeleteConfirmMessage(isLocal: Boolean): String =
+    if (isLocal) "该资源将从本机存储和当前笔记中删除，此操作无法撤销。"
+    else "该资源将从云端存储和当前笔记中删除，此操作无法撤销。"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ResourceActionSheet(
@@ -74,6 +79,8 @@ fun ResourceActionSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val activeSession by container.sessions.session.collectAsState()
+    val isLocalMode = activeSession?.isLocal == true
 
     var renaming by remember(target) { mutableStateOf(false) }
     var filenameInput by remember(target) { mutableStateOf(target.filename) }
@@ -85,10 +92,11 @@ fun ResourceActionSheet(
     suspend fun fetchPreparedFile(): Triple<File, String, File> {
         val session = container.sessions.session.value ?: error("未登录")
         val (rawFile, resolvedMime) = container.resourceCache.resolveToFile(
-            client = container.clientFor(session),
+            client = container.clientOrNull(session),
             pendingResources = container.pendingResources,
             scope = session.scope,
             source = target.href,
+            http = container.http,
         ) { downloaded, total ->
             if (total > 0L) downloadFraction = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
         }
@@ -338,7 +346,7 @@ fun ResourceActionSheet(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(if (target.kind == ResourceTarget.Kind.Image) "删除图片？" else "删除附件？") },
-            text = { Text("该资源将从云端存储和当前笔记中删除，此操作无法撤销。") },
+            text = { Text(resolveResourceDeleteConfirmMessage(isLocalMode)) },
             confirmButton = {
                 TextButton(
                     onClick = {

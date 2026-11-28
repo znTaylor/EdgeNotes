@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.data.DefaultEditorMode
+import com.nullptr.evernotes.data.LocalWorkspaceRules
 import com.nullptr.evernotes.data.MemoTags
 import com.nullptr.evernotes.data.NotesRepository
 import com.nullptr.evernotes.outliner.OutlineController
@@ -144,6 +145,27 @@ private data class AiUndoSnapshot(
     val json: String?,
     val kind: AiUndoKind,
 )
+
+internal fun resolveImageProgressLabel(isLocal: Boolean, isOnline: Boolean, suffix: String): String = when {
+    isLocal -> "正在保存图片$suffix…"
+    isOnline -> "正在上传图片$suffix…"
+    else -> "正在保存离线图片$suffix…"
+}
+
+internal fun resolveAttachmentProgressLabel(isLocal: Boolean, isOnline: Boolean, filename: String): String = when {
+    isLocal -> "正在保存 $filename…"
+    isOnline -> "正在上传 $filename…"
+    else -> "正在暂存 $filename…"
+}
+
+internal fun resolveVoiceProgressLabel(isLocal: Boolean, isOnline: Boolean, filename: String): String = when {
+    isLocal -> "正在保存录音 $filename…"
+    isOnline -> "正在上传录音 $filename…"
+    else -> "正在暂存录音 $filename…"
+}
+
+internal fun shouldRequestSyncOnNoteMutation(scope: String?, session: Session?): Boolean =
+    scope != null && !Session.isLocalScope(scope) && session?.isLocal != true
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NoteViewModel(
@@ -688,6 +710,7 @@ class NoteViewModel(
 
     fun saveAsTemplate(name: String, description: String?, takeSnapshot: suspend () -> Pair<String, String>?) {
         val session = currentSession ?: return
+        if (!LocalWorkspaceRules.capabilitiesFor(session).cloudTemplates) return
         viewModelScope.launch {
             savePendingIfNeeded(takeSnapshot)
             runCatching { repo.createTemplateFromMemo(session, memoId.value, name, description) }
@@ -708,7 +731,8 @@ class NoteViewModel(
         val appContext = context.applicationContext
         viewModelScope.launch {
             val compress = container.uiPreferences.compressImages.value
-            val isOnline = NotesRepository.isNetworkLikelyAvailable(appContext)
+            val isLocal = session.isLocal
+            val isOnline = !isLocal && NotesRepository.isNetworkLikelyAvailable(appContext)
             val insertedUrls = mutableListOf<String>()
             var stagedCount = 0
             var firstError: String? = null
@@ -724,7 +748,7 @@ class NoteViewModel(
                         stagingDir = container.resourceCache.stagingDir,
                     )
                     uploadProgress = UploadProgress(
-                        label = if (isOnline) "正在上传图片$suffix…" else "正在保存离线图片$suffix…",
+                        label = resolveImageProgressLabel(isLocal = isLocal, isOnline = isOnline, suffix = suffix),
                         fraction = if (isOnline) 0f else null,
                     )
                     val inserted = repo.uploadOrStageResource(
@@ -766,7 +790,7 @@ class NoteViewModel(
 
             when {
                 firstError != null -> _messages.emit("插入图片失败：$firstError")
-                stagedCount > 0 -> _messages.emit("当前离线，已暂存 $stagedCount 张图片到本机，联网后自动上传")
+                !isLocal && stagedCount > 0 -> _messages.emit("当前离线，已暂存 $stagedCount 张图片到本机，联网后自动上传")
             }
         }
     }
@@ -781,6 +805,7 @@ class NoteViewModel(
         val appContext = context.applicationContext
         viewModelScope.launch {
             var stagedOffline = false
+            val isLocal = session.isLocal
             try {
                 uploadProgress = UploadProgress("正在读取文件…")
                 val prepared = ImageCompressor.prepareAttachmentFromUri(
@@ -788,9 +813,9 @@ class NoteViewModel(
                     uri = uri,
                     stagingDir = container.resourceCache.stagingDir,
                 )
-                val isOnline = NotesRepository.isNetworkLikelyAvailable(appContext)
+                val isOnline = !isLocal && NotesRepository.isNetworkLikelyAvailable(appContext)
                 uploadProgress = UploadProgress(
-                    label = if (isOnline) "正在上传 ${prepared.filename}…" else "正在暂存 ${prepared.filename}…",
+                    label = resolveAttachmentProgressLabel(isLocal = isLocal, isOnline = isOnline, filename = prepared.filename),
                     fraction = if (isOnline) 0f else null,
                 )
                 val inserted = repo.uploadOrStageResource(
@@ -843,7 +868,7 @@ class NoteViewModel(
             } finally {
                 uploadProgress = null
             }
-            if (stagedOffline) {
+            if (!isLocal && stagedOffline) {
                 _messages.emit("当前离线，附件已暂存本机，联网后自动上传")
             }
         }
@@ -1171,6 +1196,7 @@ class NoteViewModel(
 
     suspend fun suggestAiTags(takeSnapshot: suspend () -> Pair<String, String>?): List<AiTagSuggestion> {
         val session = currentSession ?: error("请先登录")
+        if (!LocalWorkspaceRules.capabilitiesFor(session).aiTagSuggestions) return emptyList()
         val body = currentMarkdownForAi(takeSnapshot)
         return container.ai.suggestTags(
             session = session,
@@ -1231,9 +1257,10 @@ class NoteViewModel(
                         byteSize = audioFile.length(),
                         isImage = false,
                     )
-                    val isOnline = NotesRepository.isNetworkLikelyAvailable(appContext)
+                    val isLocal = session.isLocal
+                    val isOnline = !isLocal && NotesRepository.isNetworkLikelyAvailable(appContext)
                     uploadProgress = UploadProgress(
-                        label = if (isOnline) "正在上传录音 ${prepared.filename}…" else "正在暂存录音 ${prepared.filename}…",
+                        label = resolveVoiceProgressLabel(isLocal = isLocal, isOnline = isOnline, filename = prepared.filename),
                         fraction = if (isOnline) 0f else null,
                     )
                     val inserted = repo.uploadOrStageResource(
@@ -1328,7 +1355,7 @@ class NoteViewModel(
                         byteSize = audioFile.length(),
                         isImage = false,
                     )
-                    val isOnline = NotesRepository.isNetworkLikelyAvailable(appContext)
+                    val isOnline = !session.isLocal && NotesRepository.isNetworkLikelyAvailable(appContext)
                     val inserted = repo.uploadOrStageResource(
                         session = session,
                         memoId = finalId,
@@ -1369,6 +1396,7 @@ class NoteViewModel(
         takeSnapshot: suspend () -> Pair<String, String>?,
     ) {
         val session = currentSession ?: error("请先登录")
+        if (!LocalWorkspaceRules.capabilitiesFor(session).voiceTranscription) error("本地模式不支持语音转写")
         if (readOnlyReason != null) error(readOnlyReason!!)
         val result = if (PendingResourceStore.isLocalResourceId(target.resourceId) || memoId.value.startsWith("local:")) {
             container.speech.transcribeAudioFile(
@@ -1423,7 +1451,9 @@ class NoteViewModel(
                     outlineController.focusNode(null)
                 }
             }
-            container.sync.requestSync(300)
+            if (shouldRequestSyncOnNoteMutation(scope, currentSession)) {
+                container.sync.requestSync(300)
+            }
         }
     }
 
@@ -1440,7 +1470,7 @@ class NoteViewModel(
         val hasMediaOrLink = json.contains("\"image\"") || json.contains("\"link\"")
         val empty = row.title.isNullOrBlank() && row.contentMarkdown.isBlank() && row.tags.isEmpty() && !hasMediaOrLink
         if (empty && row.id.startsWith("local:")) repo.discardLocal(s, row.id)
-        else container.sync.requestSync(300)
+        else if (shouldRequestSyncOnNoteMutation(s, currentSession)) container.sync.requestSync(300)
     }
 
     /** Saves without leaving the screen (app sent to background). */

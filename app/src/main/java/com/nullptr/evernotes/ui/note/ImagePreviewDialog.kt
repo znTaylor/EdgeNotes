@@ -112,10 +112,11 @@ fun ImagePreviewDialog(
         runCatching {
             withContext(Dispatchers.IO) {
                 val (file, mime) = container.resourceCache.resolveToFile(
-                    client = container.clientFor(session),
+                    client = container.clientOrNull(session),
                     pendingResources = container.pendingResources,
                     scope = session.scope,
                     source = source,
+                    http = container.http,
                 )
                 if (mime.contains("svg") || mime == "image/gif") {
                     val b64 = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)

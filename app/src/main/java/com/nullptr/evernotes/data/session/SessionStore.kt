@@ -18,13 +18,43 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 @Serializable
+enum class SessionMode {
+    Cloud,
+    Local,
+}
+
+@Serializable
 data class Session(
     val baseUrl: String,
     val token: String,
     val user: AuthUser,
+    val mode: SessionMode = SessionMode.Cloud,
 ) {
+    val isLocal: Boolean get() = mode == SessionMode.Local
+
     /** Partition key for local data: one per instance and account. */
-    val scope: String get() = "${baseUrl.lowercase()}|${user.id}"
+    val scope: String
+        get() = if (isLocal) LOCAL_SCOPE else "${baseUrl.lowercase()}|${user.id}"
+
+    companion object {
+        const val LOCAL_BASE_URL = "local://device"
+        const val LOCAL_USER_ID = "local"
+        const val LOCAL_SCOPE = "$LOCAL_BASE_URL|$LOCAL_USER_ID"
+
+        fun isLocalScope(scope: String): Boolean = scope == LOCAL_SCOPE
+
+        fun local(): Session = Session(
+            baseUrl = LOCAL_BASE_URL,
+            token = "",
+            user = AuthUser(
+                id = LOCAL_USER_ID,
+                username = LOCAL_USER_ID,
+                displayName = "本地笔记",
+                role = "owner",
+            ),
+            mode = SessionMode.Local,
+        )
+    }
 }
 
 /**

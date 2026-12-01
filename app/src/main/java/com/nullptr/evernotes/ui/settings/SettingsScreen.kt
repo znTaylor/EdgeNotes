@@ -449,12 +449,39 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
             item {
                 Section("关于") {
                     Line("版本", BuildConfig.VERSION_NAME)
+                    Line("许可证", "GNU AGPL-3.0")
                     Text(
-                        "EdgeNotes 是基于开源项目 EdgeEver 的 Android 客户端，按 AGPL-3.0 授权发布。",
+                        "Copyright © 2026 znTaylor。EdgeNotes 是社区独立开发的第三方 Android 客户端，适配自建 EdgeEver 服务并支持纯本地模式，非 EdgeEver 官方应用，与 Evernote Corporation 无关联。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = { uri.openUri("https://github.com/tianma-if/edgeever") }) { Text("上游项目源码") }
+                    Text(
+                        "本软件按 GNU AGPL-3.0 协议开源分发，按原样提供，不附带任何明示或暗示担保；内置霞鹜文楷字体按 SIL OFL 1.1 授权。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        TextButton(onClick = { uri.openUri("https://github.com/znTaylor/EdgeNotes") }) {
+                            Text("本项目源码")
+                        }
+                        TextButton(onClick = { uri.openUri("https://github.com/znTaylor/EdgeNotes/blob/master/LICENSE") }) {
+                            Text("许可证全文")
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        TextButton(onClick = { uri.openUri("https://github.com/tianma-if/edgeever") }) {
+                            Text("上游 EdgeEver 源码")
+                        }
+                        TextButton(onClick = { uri.openUri("https://github.com/znTaylor/EdgeNotes/blob/master/app/src/main/assets/fonts/OFL-LXGWWenKai.txt") }) {
+                            Text("字体许可证")
+                        }
+                    }
                 }
             }
             if (visibility.showLogoutButton) {

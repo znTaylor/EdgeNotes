@@ -2,7 +2,7 @@
 
 EdgeNotes 是一个社区独立开发的原生 Android 笔记客户端（Kotlin + Jetpack Compose），既支持连接自己部署的 [EdgeEver](https://github.com/tianma-if/edgeever) 服务端（Cloudflare 或 Docker），也支持无需任何服务器的纯本地模式。
 
-- 包名：`com.nullptr.evernotes`（debug 构建为 `com.nullptr.evernotes.debug`，可与正式版共存）
+- 包名：`io.github.zntaylor.edgenotes`（debug 构建为 `io.github.zntaylor.edgenotes.debug`，可与正式版共存）
 - 最低系统：Android 10（API 29），target API 36
 - 许可证：[GNU AGPL-3.0](LICENSE)（与上游 EdgeEver 一致；分发修改版或安装包时须同步提供对应源码）
 
@@ -97,7 +97,7 @@ keyPassword=...
 keytool -genkeypair -v -keystore ~/.config/edgenotes/edgenotes.jks -alias edgenotes -keyalg RSA -keysize 4096 -validity 10000
 ```
 
-执行 `./gradlew :app:assembleRelease` 生成 `app/build/outputs/apk/release/app-release.apk`（未提供签名配置时将生成未签名 APK）。
+执行 `./gradlew :app:bundleRelease` 生成用于上架 Google Play 的签名 Android App Bundle（`app/build/outputs/bundle/release/app-release.aab`），或执行 `./gradlew :app:assembleRelease` 生成侧载安装包（`app/build/outputs/apk/release/app-release.apk`；未提供签名配置时将生成未签名产物）。
 
 正式签名证书（`CN=EdgeNotes, O=nullptr`，RSA 4096，PKCS12）的公钥 SHA-256 指纹：
 
@@ -125,6 +125,7 @@ git add third_party/edgeever
 ## 许可证、商标与免责声明
 
 - **开源协议**：本项目以 **GNU Affero General Public License v3.0 (AGPL-3.0)** 开源发布，完整条款见 [LICENSE](LICENSE)。本软件按“原样”提供，不附带任何明示或暗示的担保。
+- **隐私政策**：见 [PRIVACY.md](PRIVACY.md)（无开发者服务器、无广告、无行为统计与追踪）。
 - **独立客户端与商标声明**：EdgeNotes 是社区独立开发和维护的第三方 Android 客户端，**并非 EdgeEver 官方应用**，亦未获得 EdgeEver 维护者或 Evernote Corporation 的授权、赞助或背书。`EdgeEver` 名称与标识归上游项目所有，`Evernote` 商标归 Evernote Corporation 所有。
 
 ## 待办规划

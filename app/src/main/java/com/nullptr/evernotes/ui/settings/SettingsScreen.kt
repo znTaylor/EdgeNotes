@@ -470,6 +470,9 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                         TextButton(onClick = { uri.openUri("https://github.com/znTaylor/EdgeNotes/blob/master/LICENSE") }) {
                             Text("许可证全文")
                         }
+                        TextButton(onClick = { uri.openUri("https://github.com/znTaylor/EdgeNotes/blob/master/PRIVACY.md") }) {
+                            Text("隐私政策")
+                        }
                     }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

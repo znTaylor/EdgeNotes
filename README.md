@@ -27,8 +27,9 @@ EdgeNotes 是一个社区独立开发的原生 Android 笔记客户端（Kotlin 
 - **AI 能力（云端模式）**：
   - 笔记内 AI 助手：支持整篇处理与选中片段「询问 AI」（悬浮胶囊 + 系统选区菜单双入口），支持局部润色/替换与一键撤销；
   - AI 伴侣对话、提示词模板管理，以及客户端 AI 技能库（`SKILL.md` 导入与斜杠命令）。
-- **外观与安全**：
+- **外观、语言与安全**：
   - 支持浅色 / 深色 / 跟随系统，内置 7 套主题配色；
+  - 支持简体中文与 English 界面语言（跟随系统，非中文默认英文，亦可在设置页随时切换）；
   - 登录会话使用 Android Keystore 加密存储，支持云端公开分享链接管理。
 
 > 注：多维表格、海报、信息图、可视化图表等结构化笔记目前在客户端为只读展示，与上游 iOS 客户端一致。
@@ -45,6 +46,7 @@ app/src/main/java/com/nullptr/evernotes/
     share/         分享链接与多格式/长图导出辅助
     sync/          同步引擎：SyncEngine、OutboxFlusher、SyncCoordinator、SyncWorker
   editor/          WebView 编辑器宿主、JS 桥、本地资源缓存、字数统计与局部替换
+  i18n/            双语（简体中文 / English）语言解析与实时切换
   outliner/        幕布风格大纲树模型、Markdown 双向编解码、思维导图布局与 PNG 导出
   ui/
     common/        通用组件与冲突解决弹窗

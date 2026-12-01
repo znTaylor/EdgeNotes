@@ -10,6 +10,7 @@ import com.nullptr.evernotes.data.api.AiTagSuggestion
 import com.nullptr.evernotes.data.api.AiTagSuggestionsBody
 import com.nullptr.evernotes.data.api.ApiClient
 import com.nullptr.evernotes.data.session.Session
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -30,7 +31,7 @@ class AiService(
     suspend fun switchDefaultModel(session: Session, modelConfigId: String): AiSettingsResponse =
         clientFor(session).updateDefaultAiModel(modelConfigId)
 
-    suspend fun loadPrompts(session: Session, locale: String = "zh-CN"): List<AiPromptTemplate> =
+    suspend fun loadPrompts(session: Session, locale: String = AppI18n.apiLocale): List<AiPromptTemplate> =
         clientFor(session).listAiPrompts(locale)
 
     fun streamGenerate(
@@ -43,7 +44,10 @@ class AiService(
         fun withSkill(p: AiPreparedGeneration): AiPreparedGeneration =
             if (activeSkill == null) p else p.copy(system = AiSkillEngine.composeNoteAiSystem(p.system, activeSkill))
         try {
-            val firstInput = input.sanitized().copy(
+            val baseInput = input.sanitized().let {
+                if (it.locale.isNullOrBlank()) it.copy(locale = AppI18n.apiLocale) else it
+            }
+            val firstInput = baseInput.copy(
                 segmentation = AiSegmentationRequest(depth = 0),
                 segment = null,
                 continuation = null,
@@ -51,7 +55,7 @@ class AiService(
             val prepared = withSkill(api.prepareAiGeneration(firstInput))
 
             AiLongGeneration.run(
-                input = input.sanitized(),
+                input = baseInput,
                 first = prepared,
                 prepare = { next -> withSkill(api.prepareAiGeneration(next.sanitized())) },
                 stream = { req, emit ->
@@ -86,7 +90,7 @@ class AiService(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = AiDirectClient.redactError(e.message ?: "AI 生成失败")
+            val msg = AiDirectClient.redactError(e.message ?: AppI18n.t("AI 生成失败", "AI generation failed"))
             val code = (e as? com.nullptr.evernotes.data.api.ApiException)?.code ?: "ai_generation_failed"
             send(AiStreamEvent.Error(code, msg))
         }
@@ -94,7 +98,10 @@ class AiService(
 
     suspend fun suggestTags(session: Session, input: AiTagSuggestionsBody): List<AiTagSuggestion> {
         val api = clientFor(session)
-        val prepared = api.prepareAiTagSuggestions(input.sanitized())
+        val sanitized = input.sanitized().let {
+            if (it.locale.isNullOrBlank()) it.copy(locale = AppI18n.apiLocale) else it
+        }
+        val prepared = api.prepareAiTagSuggestions(sanitized)
         return directClient.requestTagSuggestions(prepared, api)
     }
 }

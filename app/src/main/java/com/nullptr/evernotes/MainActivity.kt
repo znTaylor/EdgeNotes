@@ -14,11 +14,16 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.lifecycleScope
 import com.nullptr.evernotes.data.share.ShareIntentParser
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.resolveLanguage
 import com.nullptr.evernotes.ui.AppNav
 import com.nullptr.evernotes.ui.theme.EdgeNotesTheme
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
 import com.nullptr.evernotes.ui.theme.resolveDarkTheme
+import androidx.compose.ui.platform.LocalConfiguration
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private val appContainer: AppContainer
@@ -34,6 +39,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by container.uiPreferences.themeMode.collectAsState()
             val appTheme by container.uiPreferences.appTheme.collectAsState()
+            val appLanguage by container.uiPreferences.appLanguage.collectAsState()
+            val config = LocalConfiguration.current
+            val systemLocale = if (config.locales.isEmpty) Locale.getDefault() else config.locales[0]
+            val resolvedLanguage = resolveLanguage(appLanguage, systemLocale)
+            AppI18n.updateSystemLocale(systemLocale)
+            AppI18n.updatePreference(appLanguage)
             val dark = resolveDarkTheme(themeMode, isSystemInDarkTheme())
             LaunchedEffect(dark) {
                 enableEdgeToEdge(
@@ -45,7 +56,10 @@ class MainActivity : ComponentActivity() {
             }
             EdgeNotesTheme(theme = appTheme, themeMode = themeMode) {
                 val noteFamily by container.noteFonts.family.collectAsState()
-                CompositionLocalProvider(LocalNoteFontFamily provides noteFamily) {
+                CompositionLocalProvider(
+                    LocalNoteFontFamily provides noteFamily,
+                    LocalAppLanguage provides resolvedLanguage,
+                ) {
                     AppNav(container)
                 }
             }

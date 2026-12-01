@@ -2,6 +2,8 @@ package com.nullptr.evernotes.data.ai
 
 import android.content.Context
 import com.nullptr.evernotes.data.api.EdgeJson
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.ResolvedLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -72,7 +74,7 @@ object AiSkillMarkdownCodec {
             .replace("\r\n", "\n")
             .replace('\r', '\n')
             .trim()
-        require(normalized.isNotEmpty()) { "SKILL.md 内容不能为空" }
+        require(normalized.isNotEmpty()) { AppI18n.t("SKILL.md 内容不能为空", "SKILL.md content cannot be empty") }
 
         var parsedName = ""
         var parsedSlug = ""
@@ -122,9 +124,9 @@ object AiSkillMarkdownCodec {
         }
 
         val instructions = body.trim()
-        require(instructions.isNotEmpty()) { "技能指令正文不能为空" }
+        require(instructions.isNotEmpty()) { AppI18n.t("技能指令正文不能为空", "Skill instructions cannot be empty") }
 
-        val finalName = parsedName.ifBlank { parsedSlug }.ifBlank { "未命名技能" }.take(60)
+        val finalName = parsedName.ifBlank { parsedSlug }.ifBlank { AppI18n.t("未命名技能", "Untitled Skill") }.take(60)
         val finalSlug = normalizeSlug(parsedSlug.ifBlank { finalName })
         return ParsedSkillMarkdown(
             name = finalName,
@@ -356,6 +358,102 @@ val BUILT_IN_AI_SKILLS: List<AiSkill> = listOf(
     ),
 )
 
+private data class BuiltInSkillTranslation(
+    val name: String,
+    val description: String,
+    val defaultPrompt: String,
+    val instructions: String,
+)
+
+private val EN_BUILT_IN_SKILL_TRANSLATIONS: Map<String, BuiltInSkillTranslation> = mapOf(
+    "builtin:weekly-review" to BuiltInSkillTranslation(
+        name = "Weekly Report & Review Coach",
+        description = "Summarize recent notes into a structured weekly report and next-week action plan",
+        defaultPrompt = "Summarize my notes from the past week into a structured weekly report and next-week plan",
+        instructions = """
+            Follow this structure and workflow when preparing a weekly report and retrospective:
+            1. If workspace tools are available and the user has not specified a single note, first search for notes created or updated in the last 7 days (list_memos / search_memos) and read the key entries.
+            2. Output Markdown using this structure:
+               - **Key Achievements This Week**: Distill 3–5 major deliverables with verifiable outcomes and links to the corresponding notes where possible.
+               - **Progress by Project / Theme**: Group key updates by project or topic, removing filler.
+               - **Blockers & Retrospective**: Identify bottlenecks, root causes, and improvements for next week.
+               - **Next Week's Priority Plan**: List actionable tasks by P0/P1 in Checklist format.
+            3. Base everything strictly on content provided by the user or retrieved via tools; never fabricate progress or data.
+        """.trimIndent(),
+    ),
+    "builtin:meeting-minutes" to BuiltInSkillTranslation(
+        name = "Meeting Minutes Organizer",
+        description = "Extract key conclusions, Action Items (with owners/deadlines), and risks from meeting notes",
+        defaultPrompt = "Organize the current content into formal meeting minutes with conclusions, action items, and risks",
+        instructions = """
+            Restructure messy meeting notes, dictated transcripts, or voice memos into professional meeting minutes:
+            1. Preserve exact names, dates, numbers, and decision premises; never guess missing details (mark missing info as "TBD").
+            2. Output structure:
+               - **Executive Summary**: One-sentence core outcome of the meeting.
+               - **Decisions & Consensus** (ordered list).
+               - **Key Discussion Points** (grouped by topic subheadings).
+               - **Action Items**: Format each item as `[ ] Task description · @Owner · Due date` when possible.
+               - **Open Questions & Risks**.
+        """.trimIndent(),
+    ),
+    "builtin:knowledge-cards" to BuiltInSkillTranslation(
+        name = "Feynman & Flashcards",
+        description = "Explain difficult concepts with plain analogies and generate self-test Q&A flashcards",
+        defaultPrompt = "Explain the core concepts in this note using the Feynman technique and generate 5–8 review Q&A flashcards",
+        instructions = """
+            Use the Feynman technique to help the user truly understand and retain the knowledge in the note:
+            1. **Plain-Language Breakdown**: Explain abstract or technical concepts with everyday analogies and highlight common misconceptions.
+            2. **Core Knowledge Framework**: Identify 3–6 key concepts and the causal/dependency relationships between them.
+            3. **Active Recall Flashcards**: Produce 5–8 high-quality Q&A flashcards (using bold Markdown **Q: ...** and concise or collapsible **A: ...**).
+        """.trimIndent(),
+    ),
+    "builtin:workspace-organizer" to BuiltInSkillTranslation(
+        name = "Workspace Organizer",
+        description = "Audit categories across notes, suggest tags, and consolidate duplicate or scattered entries",
+        defaultPrompt = "Audit my recent uncategorized and untagged notes, and suggest a filing and tagging plan",
+        instructions = """
+            Act as a personal knowledge base architect and help organize the user's workspace using EdgeEver tools:
+            1. First call list_notebooks, list_tags, and list_memos to inspect existing categories, the Uncategorized (inbox) backlog, and untagged notes.
+            2. Prefer reusing existing notebooks and tag taxonomies rather than creating fragmented new tags.
+            3. If "Allow Organising" is enabled and the user explicitly asks to organize, execute move/tag operations directly and provide a summary of changes; if the user asks for suggestions first or is in read-only mode, present a clear, actionable plan with rationale and cite notes using [Title](#memo=...) links.
+        """.trimIndent(),
+    ),
+    "builtin:visual-thinking" to BuiltInSkillTranslation(
+        name = "Mind Map & Visuals",
+        description = "Break down complex topics and generate editable mind maps, flowcharts, or comparison table notes",
+        defaultPrompt = "Break down the current topic into clear hierarchies and generate an editable mind map or structured table note using tools",
+        instructions = """
+            Turn text, ideas, or note topics into editable visual notes in EdgeEver:
+            1. Hierarchical knowledge or brainstorming -> prefer calling create_diagram_memo (mindmap / flowchart).
+            2. Multi-dimensional comparisons, tracking checklists, or structured specs -> call create_table_memo.
+            3. Overview summary cards -> call create_infographic_memo.
+            4. Keep node titles concise and ensure branches at each level are mutually exclusive and clear; return clickable [Title](#memo=...) links after creation.
+        """.trimIndent(),
+    ),
+    "builtin:deep-editor" to BuiltInSkillTranslation(
+        name = "Deep Polish & Restructure",
+        description = "Refine long-form structure and remove fluff while preserving original meaning and key details",
+        defaultPrompt = "Improve the logical structure, heading hierarchy, and conciseness of this note while preserving original facts and tone",
+        instructions = """
+            Perform senior-editor-level structural refinement and polishing:
+            1. Review paragraph flow and add clear H2/H3 headings and list formatting where helpful.
+            2. Cut repetitive filler and hollow modifiers, preferring active voice and precise verbs.
+            3. Strictly preserve all original facts, numbers, proper nouns, links, and code blocks; never alter core arguments or fabricate examples.
+        """.trimIndent(),
+    ),
+)
+
+fun AiSkill.localizedFor(lang: ResolvedLanguage = AppI18n.current()): AiSkill {
+    if (!lang.isEnglish || !id.startsWith("builtin:")) return this
+    val en = EN_BUILT_IN_SKILL_TRANSLATIONS[id] ?: return this
+    return copy(
+        name = en.name,
+        description = en.description,
+        defaultPrompt = en.defaultPrompt,
+        instructions = en.instructions,
+    )
+}
+
 class AiSkillsStore(private val storageFile: File) {
     constructor(context: Context) : this(File(context.applicationContext.filesDir, FILE_NAME))
 
@@ -382,7 +480,7 @@ class AiSkillsStore(private val storageFile: File) {
             defaultPrompt = skill.defaultPrompt.trim().take(400),
             updatedAt = System.currentTimeMillis(),
         )
-        require(normalized.instructions.isNotEmpty()) { "技能指令正文不能为空" }
+        require(normalized.instructions.isNotEmpty()) { AppI18n.t("技能指令正文不能为空", "Skill instructions cannot be empty") }
         val updated = if (existingIdx >= 0) {
             current.toMutableList().apply { set(existingIdx, normalized) }
         } else {

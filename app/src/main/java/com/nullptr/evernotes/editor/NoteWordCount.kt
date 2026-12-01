@@ -1,5 +1,7 @@
 package com.nullptr.evernotes.editor
 
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.ResolvedLanguage
 import com.nullptr.evernotes.outliner.OutlineDocument
 import com.nullptr.evernotes.outliner.OutlineNode
 import java.text.NumberFormat
@@ -71,11 +73,19 @@ object NoteWordCount {
     }
 
     /**
-     * Formats [count] with US thousands separators and a Chinese unit suffix (e.g., `"1,234 字"`).
+     * Formats [count] with US thousands separators and a localized unit suffix (e.g., `"1,234 字"` or `"1,234 words"`).
      */
-    fun formatWordCount(count: Int): String {
+    fun formatWordCount(
+        count: Int,
+        lang: ResolvedLanguage = AppI18n.current(),
+    ): String {
         val safeCount = count.coerceAtLeast(0)
-        return NumberFormat.getIntegerInstance(Locale.US).format(safeCount) + " 字"
+        val formatted = NumberFormat.getIntegerInstance(Locale.US).format(safeCount)
+        return if (lang.isEnglish) {
+            if (safeCount == 1) "$formatted word" else "$formatted words"
+        } else {
+            "$formatted 字"
+        }
     }
 
     private fun countCjkCodePoints(text: String): Int {

@@ -36,6 +36,7 @@ import com.nullptr.evernotes.editor.PreparedUploadFile
 import com.nullptr.evernotes.editor.ResourceCache
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -305,7 +306,7 @@ class NotesRepository(
     ): MemoDetail? {
         val scope = session.scope
         val cleanName = ResourceDocumentCodec.sanitizeFilename(newFilename).trim()
-        require(cleanName.isNotEmpty()) { "文件名不能为空" }
+        require(cleanName.isNotEmpty()) { AppI18n.t("文件名不能为空", "File name cannot be empty") }
         val current = local.resolveMemo(scope, memoId) ?: return null
         if (PendingResourceStore.isLocalResourceId(target.resourceId)) {
             pendingResources.updateFilename(scope, target.resourceId, cleanName)
@@ -377,7 +378,7 @@ class NotesRepository(
 
     suspend fun createNotebook(session: Session, name: String, parentId: String?): Notebook {
         val clean = name.trim()
-        require(clean.isNotEmpty()) { "笔记本名称不能为空" }
+        require(clean.isNotEmpty()) { AppI18n.t("笔记本名称不能为空", "Notebook name cannot be empty") }
         if (session.isLocal) {
             val now = EdgeTime.now()
             val notebook = Notebook(
@@ -398,11 +399,11 @@ class NotesRepository(
 
     suspend fun renameNotebook(session: Session, notebookId: String, newName: String): Notebook {
         val clean = newName.trim()
-        require(clean.isNotEmpty()) { "笔记本名称不能为空" }
+        require(clean.isNotEmpty()) { AppI18n.t("笔记本名称不能为空", "Notebook name cannot be empty") }
         if (session.isLocal) {
             val scope = session.scope
             val existing = local.getNotebooks(scope).firstOrNull { it.id == notebookId }
-                ?: throw IllegalArgumentException("笔记本不存在")
+                ?: throw IllegalArgumentException(AppI18n.t("笔记本不存在", "Notebook not found"))
             val updated = existing.copy(name = clean, updatedAt = EdgeTime.now())
             local.upsertNotebook(scope, updated)
             return updated
@@ -419,7 +420,7 @@ class NotesRepository(
         val subtree = subtreeIds(allNotebooks, notebookId).ifEmpty { listOf(notebookId) }
         val targetSet = subtree.toSet()
         if (allNotebooks.any { it.id in targetSet && it.isInbox() }) {
-            throw IllegalArgumentException("等待分类不能删除")
+            throw IllegalArgumentException(AppI18n.t("等待分类不能删除", "Uncategorized cannot be deleted"))
         }
         if (session.isLocal) {
             local.markNotebookTreeTrashed(scope, subtree, EdgeTime.now(), softDeleteLocalMemos = true)
@@ -437,7 +438,10 @@ class NotesRepository(
                         throw ApiException(
                             status = delErr.status,
                             code = delErr.code,
-                            message = "该笔记本或其子笔记本下仍有笔记，请先移动或删除笔记后再试",
+                            message = AppI18n.t(
+                                "该笔记本或其子笔记本下仍有笔记，请先移动或删除笔记后再试",
+                                "This notebook or its sub-notebooks still contain notes. Move or delete them first.",
+                            ),
                         )
                     }
                     throw delErr
@@ -558,7 +562,7 @@ class NotesRepository(
     suspend fun restoreMemo(session: Session, memoId: String): MemoDetail {
         if (session.isLocal) {
             val scope = session.scope
-            val memo = local.resolveMemo(scope, memoId) ?: throw IllegalStateException("笔记不存在")
+            val memo = local.resolveMemo(scope, memoId) ?: throw IllegalStateException(AppI18n.t("笔记不存在", "Note not found"))
             val inbox = local.ensureLocalInbox(scope)
             val existingIds = local.getNotebooks(scope).map { it.id }.toSet()
             val targetNb = LocalWorkspaceRules.resolveRestoreNotebookId(
@@ -619,7 +623,7 @@ class NotesRepository(
 
     suspend fun renameTag(session: Session, oldTag: String, newName: String) {
         val clean = newName.trim().trimStart('#').trim()
-        require(clean.isNotEmpty()) { "标签名称不能为空" }
+        require(clean.isNotEmpty()) { AppI18n.t("标签名称不能为空", "Tag name cannot be empty") }
         if (session.isLocal) {
             val scope = session.scope
             val now = EdgeTime.now()
@@ -675,7 +679,7 @@ class NotesRepository(
     suspend fun listTemplates(session: Session): List<MemoTemplate> =
         clientFor(session).listTemplates()
 
-    suspend fun listTemplateGallery(session: Session, locale: String = "zh-CN"): List<MemoTemplateGalleryEntry> =
+    suspend fun listTemplateGallery(session: Session, locale: String = AppI18n.apiLocale): List<MemoTemplateGalleryEntry> =
         clientFor(session).listTemplateGallery(locale)
 
     suspend fun createTemplateFromMemo(
@@ -685,9 +689,14 @@ class NotesRepository(
         description: String? = null,
     ): MemoTemplate {
         val cleanName = name.trim()
-        require(cleanName.isNotEmpty()) { "模板名称不能为空" }
+        require(cleanName.isNotEmpty()) { AppI18n.t("模板名称不能为空", "Template name cannot be empty") }
         val resolvedId = local.resolveMemo(session.scope, memoId)?.id ?: memoId
-        require(!resolvedId.startsWith("local:")) { "请先等待笔记同步到服务器后再存为模板" }
+        require(!resolvedId.startsWith("local:")) {
+            AppI18n.t(
+                "请先等待笔记同步到服务器后再存为模板",
+                "Wait until the note syncs to the server before saving as a template",
+            )
+        }
         return clientFor(session).createTemplate(
             CreateTemplateBody(
                 name = cleanName,
@@ -708,7 +717,7 @@ class NotesRepository(
     ): MemoDetail {
         if (!session.isLocal && !seed.templateId.isNullOrBlank()) {
             try {
-                val created = clientFor(session).useTemplate(seed.templateId, notebookId, "zh-CN")
+                val created = clientFor(session).useTemplate(seed.templateId, notebookId, AppI18n.apiLocale)
                 local.upsertMemo(session.scope, created)
                 sync.requestSync(0)
                 return created
@@ -742,25 +751,28 @@ class NotesRepository(
         discardOutboxItem(session, item)
     }
 
+    private fun conflictCopyTitle(rawTitle: String): String {
+        val base = rawTitle.trim().ifEmpty { AppI18n.t("无标题笔记", "Untitled Note") }
+        return AppI18n.t("${base}（冲突副本）", "$base (Conflict Copy)").take(MAX_TITLE)
+    }
+
     suspend fun resolveConflictSaveLocalAsCopy(session: Session, item: OutboxEntity): MemoDetail {
         val scope = session.scope
         val created = if (item.kind == OutboxEntity.KIND_CREATE) {
             val payload = item.createPayload()
-            val copyTitle = "${payload.title.trim().ifEmpty { "无标题笔记" }}（冲突副本）".take(MAX_TITLE)
             createLocalMemo(
                 scope = scope,
                 notebookId = payload.notebookId,
-                title = copyTitle,
+                title = conflictCopyTitle(payload.title),
                 contentMarkdown = payload.contentMarkdown,
                 tags = payload.tags,
             )
         } else {
             val payload = item.updatePayload()
-            val copyTitle = "${payload.title.trim().ifEmpty { "无标题笔记" }}（冲突副本）".take(MAX_TITLE)
             createLocalMemo(
                 scope = scope,
                 notebookId = payload.notebookId,
-                title = copyTitle,
+                title = conflictCopyTitle(payload.title),
                 contentMarkdown = payload.contentMarkdown,
                 tags = payload.tags,
             )

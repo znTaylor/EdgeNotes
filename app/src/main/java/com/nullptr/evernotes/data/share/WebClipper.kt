@@ -2,6 +2,7 @@ package com.nullptr.evernotes.data.share
 
 import com.nullptr.evernotes.data.api.await
 import com.nullptr.evernotes.data.sync.EdgeTime
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -81,33 +82,40 @@ object WebClipper {
         Regex("""</?[a-z][a-z0-9-]*\b[^>]*>""", RegexOption.IGNORE_CASE) to "",
     )
 
-    const val WECHAT_CAPTURE_JS = """
-        (function(){
-          var attempts=0, completed=false;
-          function send(value){
-            if(completed)return;
-            completed=true;
-            if(window.edgeNotesClip && typeof window.edgeNotesClip.postResult === "function"){
-              window.edgeNotesClip.postResult(JSON.stringify(value));
-            }
-          }
-          function text(selector){ var el=document.querySelector(selector); return el&&el.textContent?el.textContent.trim():""; }
-          function capture(){
-            var content=document.getElementById("js_content")||document.querySelector("article")||document.querySelector("main");
-            if(content && content.textContent && content.textContent.trim()){
-              var meta=document.querySelector('meta[property="og:title"],meta[name="twitter:title"]');
-              send({status:"captured",title:(meta&&meta.getAttribute("content"))||text("#activity-name")||text(".rich_media_title")||document.title||"",contentHtml:content.innerHTML,finalUrl:location.href});
-              return;
-            }
-            var err=text(".weui-msg__title")||text(".weui-msg__desc");
-            if(err){ send({status:"failed",message:err}); return; }
-            attempts++;
-            if(attempts>=50){ send({status:"failed",message:"页面加载完成，但没有找到可剪藏的正文。"}); return; }
-            setTimeout(capture,250);
-          }
-          capture();
-        })();
-    """
+    val WECHAT_CAPTURE_JS: String
+        get() {
+            val notFoundMsg = AppI18n.t(
+                "页面加载完成，但没有找到可剪藏的正文。",
+                "Page loaded, but no clippable article body was found.",
+            )
+            return """
+                (function(){
+                  var attempts=0, completed=false;
+                  function send(value){
+                    if(completed)return;
+                    completed=true;
+                    if(window.edgeNotesClip && typeof window.edgeNotesClip.postResult === "function"){
+                      window.edgeNotesClip.postResult(JSON.stringify(value));
+                    }
+                  }
+                  function text(selector){ var el=document.querySelector(selector); return el&&el.textContent?el.textContent.trim():""; }
+                  function capture(){
+                    var content=document.getElementById("js_content")||document.querySelector("article")||document.querySelector("main");
+                    if(content && content.textContent && content.textContent.trim()){
+                      var meta=document.querySelector('meta[property="og:title"],meta[name="twitter:title"]');
+                      send({status:"captured",title:(meta&&meta.getAttribute("content"))||text("#activity-name")||text(".rich_media_title")||document.title||"",contentHtml:content.innerHTML,finalUrl:location.href});
+                      return;
+                    }
+                    var err=text(".weui-msg__title")||text(".weui-msg__desc");
+                    if(err){ send({status:"failed",message:err}); return; }
+                    attempts++;
+                    if(attempts>=50){ send({status:"failed",message:"$notFoundMsg"}); return; }
+                    setTimeout(capture,250);
+                  }
+                  capture();
+                })();
+            """.trimIndent()
+        }
 
     fun extractWebUrl(vararg candidates: String?): String? {
         for (candidate in candidates) {
@@ -215,8 +223,8 @@ object WebClipper {
         return WebClipDraft(
             title = title,
             contentMarkdown = listOf(
-                "来源：$sourceLink",
-                "剪藏时间：$capturedAt",
+                AppI18n.t("来源：$sourceLink", "Source: $sourceLink"),
+                AppI18n.t("剪藏时间：$capturedAt", "Clipped at: $capturedAt"),
                 "---",
                 markdown,
             ).joinToString("\n\n"),
@@ -233,16 +241,19 @@ object WebClipper {
         return WebClipDraft(
             title = hostnameTitle(sourceUrl),
             contentMarkdown = listOf(
-                "来源：$sourceLink",
-                "剪藏时间：$capturedAt",
-                "正文暂时无法抓取，来源链接已保留，可稍后重试。",
+                AppI18n.t("来源：$sourceLink", "Source: $sourceLink"),
+                AppI18n.t("剪藏时间：$capturedAt", "Clipped at: $capturedAt"),
+                AppI18n.t(
+                    "正文暂时无法抓取，来源链接已保留，可稍后重试。",
+                    "Unable to capture page content right now. The source link has been saved so you can retry later.",
+                ),
             ).joinToString("\n\n"),
             tags = defaultTags(sourceUrl),
             isFallback = true,
         )
     }
 
-    fun htmlToMarkdown(html: String, baseUrl: String, imageAlt: String = "图片"): String {
+    fun htmlToMarkdown(html: String, baseUrl: String, imageAlt: String = AppI18n.t("图片", "Image")): String {
         if (html.isBlank()) return ""
         var value = COMMENT_REGEX.replace(html, "")
         value = NOISY_BLOCK_REGEX.replace(value, "")
@@ -352,7 +363,7 @@ object WebClipper {
     }
 
     private fun hostnameTitle(url: String): String =
-        runCatching { URI(url).host?.takeIf { it.isNotBlank() } }.getOrNull() ?: "网页剪藏"
+        runCatching { URI(url).host?.takeIf { it.isNotBlank() } }.getOrNull() ?: AppI18n.t("网页剪藏", "Web Clip")
 
     private fun normalizedText(value: String): String =
         decodeEntities(value).replace(Regex("""\s+"""), " ").trim()

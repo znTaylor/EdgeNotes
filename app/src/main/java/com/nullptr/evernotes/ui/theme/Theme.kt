@@ -22,12 +22,19 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nullptr.evernotes.i18n.AppI18n
 
 enum class ThemeMode(val id: String, val label: String) {
     System("system", "跟随系统"),
     Light("light", "浅色"),
     Dark("dark", "深色"),
     ;
+
+    fun localizedLabel(): String = when (this) {
+        System -> AppI18n.t("跟随系统", "System")
+        Light -> AppI18n.t("浅色", "Light")
+        Dark -> AppI18n.t("深色", "Dark")
+    }
 
     companion object {
         fun fromId(id: String?): ThemeMode = entries.firstOrNull { it.id == id } ?: System
@@ -43,6 +50,26 @@ enum class AppTheme(val id: String, val label: String, val subtitle: String) {
     Ink("ink", "墨韵极简", "纯净黑白 · OLED纯黑"),
     Dynamic("dynamic", "莫奈动态", "跟随壁纸动态取色"),
     ;
+
+    fun localizedLabel(): String = when (this) {
+        Emerald -> AppI18n.t("翡翠经典", "Emerald")
+        Paper -> AppI18n.t("羊皮暖纸", "Warm Paper")
+        Ocean -> AppI18n.t("深海静蓝", "Deep Ocean")
+        Lavender -> AppI18n.t("暮紫微光", "Lavender")
+        Sakura -> AppI18n.t("樱花绯红", "Sakura")
+        Ink -> AppI18n.t("墨韵极简", "Minimal Ink")
+        Dynamic -> AppI18n.t("莫奈动态", "Dynamic Color")
+    }
+
+    fun localizedSubtitle(): String = when (this) {
+        Emerald -> AppI18n.t("清爽自然 · 默认", "Fresh & Crisp · Default")
+        Paper -> AppI18n.t("温暖护眼 · 纸感", "Warm & Gentle · Paper")
+        Ocean -> AppI18n.t("清澈专注 · 冷静", "Clear & Focused · Calm")
+        Lavender -> AppI18n.t("柔和雅致 · 灵感", "Soft & Refined · Muse")
+        Sakura -> AppI18n.t("明快温柔 · 雅绯", "Bright & Warm · Rose")
+        Ink -> AppI18n.t("纯净黑白 · OLED纯黑", "Pure Mono · True Black")
+        Dynamic -> AppI18n.t("跟随壁纸动态取色", "Matches wallpaper palette")
+    }
 
     companion object {
         fun fromId(id: String?): AppTheme = entries.firstOrNull { it.id == id } ?: Emerald

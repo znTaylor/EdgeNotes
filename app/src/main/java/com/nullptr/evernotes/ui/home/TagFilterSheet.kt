@@ -44,11 +44,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nullptr.evernotes.data.MemoTags
 import com.nullptr.evernotes.data.api.TagSummary
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.ModernSearchField
 import com.nullptr.evernotes.ui.common.ModernTextField
 
 internal fun resolveDeleteTagMessage(isLocal: Boolean): String =
-    if (isLocal) "将从所有未删除的笔记中移除这个标签。" else "将从服务器中所有未删除的笔记中移除这个标签（需联网）。"
+    if (isLocal) {
+        AppI18n.t(
+            "将从所有未删除的笔记中移除这个标签。",
+            "This tag will be removed from all non-deleted notes.",
+        )
+    } else {
+        AppI18n.t(
+            "将从服务器中所有未删除的笔记中移除这个标签（需联网）。",
+            "This tag will be removed from all non-deleted notes on the server (requires internet).",
+        )
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,7 +100,7 @@ fun TagFilterSheet(
                     .padding(horizontal = 20.dp, vertical = 4.dp),
             ) {
                 Text(
-                    "标签筛选与管理",
+                    tr("标签筛选与管理", "Filter & Manage Tags"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -98,18 +110,18 @@ fun TagFilterSheet(
                         onSelectTag(null)
                         onDismiss()
                     }) {
-                        Text("清除筛选")
+                        Text(tr("清除筛选", "Clear filter"))
                     }
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "关闭")
+                    Icon(Icons.Default.Close, contentDescription = tr("关闭", "Close"))
                 }
             }
 
             ModernSearchField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = "搜索标签",
+                placeholder = tr("搜索标签", "Search tags"),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -125,7 +137,11 @@ fun TagFilterSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (tags.isEmpty()) "暂无标签，可在笔记详情页为笔记添加标签" else "没有匹配的标签",
+                        if (tags.isEmpty()) {
+                            tr("暂无标签，可在笔记详情页为笔记添加标签", "No tags yet. You can add tags in a note's details.")
+                        } else {
+                            tr("没有匹配的标签", "No matching tags")
+                        },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -181,7 +197,7 @@ fun TagFilterSheet(
                                     Spacer(Modifier.width(6.dp))
                                     Icon(
                                         Icons.Default.Check,
-                                        contentDescription = "已选中",
+                                        contentDescription = tr("已选中", "Selected"),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -190,13 +206,13 @@ fun TagFilterSheet(
                                     IconButton(onClick = { menuOpen = true }) {
                                         Icon(
                                             Icons.Default.MoreVert,
-                                            contentDescription = "标签操作",
+                                            contentDescription = tr("标签操作", "Tag actions"),
                                             modifier = Modifier.size(18.dp),
                                         )
                                     }
                                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                         DropdownMenuItem(
-                                            text = { Text("重命名标签") },
+                                            text = { Text(tr("重命名标签", "Rename tag")) },
                                             onClick = {
                                                 menuOpen = false
                                                 renameTarget = tag.name
@@ -204,7 +220,7 @@ fun TagFilterSheet(
                                             },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("从所有笔记移除") },
+                                            text = { Text(tr("从所有笔记移除", "Remove from all notes")) },
                                             onClick = {
                                                 menuOpen = false
                                                 deleteTarget = tag.name
@@ -223,12 +239,12 @@ fun TagFilterSheet(
     renameTarget?.let { oldTag ->
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            title = { Text("重命名标签") },
+            title = { Text(tr("重命名标签", "Rename Tag")) },
             text = {
                 ModernTextField(
                     value = renameText,
                     onValueChange = { renameText = it },
-                    label = "新标签名称",
+                    label = tr("新标签名称", "New tag name"),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -241,10 +257,10 @@ fun TagFilterSheet(
                         renameTarget = null
                         onRenameTag(oldTag, next)
                     },
-                ) { Text("保存") }
+                ) { Text(tr("保存", "Save")) }
             },
             dismissButton = {
-                TextButton(onClick = { renameTarget = null }) { Text("取消") }
+                TextButton(onClick = { renameTarget = null }) { Text(tr("取消", "Cancel")) }
             },
         )
     }
@@ -252,16 +268,16 @@ fun TagFilterSheet(
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("移除标签 #$target？") },
+            title = { Text(tr("移除标签 #$target？", "Remove tag #$target?")) },
             text = { Text(resolveDeleteTagMessage(isLocal)) },
             confirmButton = {
                 TextButton(onClick = {
                     deleteTarget = null
                     onDeleteTag(target)
-                }) { Text("移除", color = MaterialTheme.colorScheme.error) }
+                }) { Text(tr("移除", "Remove"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+                TextButton(onClick = { deleteTarget = null }) { Text(tr("取消", "Cancel")) }
             },
         )
     }

@@ -1,5 +1,6 @@
 package com.nullptr.evernotes.data.api
 
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -195,13 +196,13 @@ class ApiClient(
     suspend fun listTemplates(): List<MemoTemplate> =
         get<TemplatesResponse>("/api/v1/templates").templates
 
-    suspend fun listTemplateGallery(locale: String = "zh-CN"): List<MemoTemplateGalleryEntry> =
+    suspend fun listTemplateGallery(locale: String = AppI18n.apiLocale): List<MemoTemplateGalleryEntry> =
         get<TemplateGalleryResponse>("/api/v1/templates/gallery", listOf("locale" to locale)).templates
 
     suspend fun createTemplate(body: CreateTemplateBody): MemoTemplate =
         send<CreateTemplateBody, TemplateResponse>("/api/v1/templates", "POST", body).template
 
-    suspend fun useTemplate(templateId: String, notebookId: String, locale: String = "zh-CN"): MemoDetail =
+    suspend fun useTemplate(templateId: String, notebookId: String, locale: String = AppI18n.apiLocale): MemoDetail =
         send<TemplateUseBody, MemoResponse>(
             "/api/v1/templates/${seg(templateId)}/use",
             "POST",
@@ -225,7 +226,7 @@ class ApiClient(
         )
     }
 
-    suspend fun listAiPrompts(locale: String = "zh-CN"): List<AiPromptTemplate> =
+    suspend fun listAiPrompts(locale: String = AppI18n.apiLocale): List<AiPromptTemplate> =
         get<AiPromptsResponse>("/api/v1/ai/prompts", listOf("locale" to locale)).prompts
 
     suspend fun prepareAiGeneration(body: AiGenerateBody): AiPreparedGeneration =
@@ -303,14 +304,14 @@ class ApiClient(
 
     suspend fun createMemoShare(memoId: String): MemoShare =
         send<Empty, MemoShareResponse>("/api/v1/memos/${seg(memoId)}/share", "POST", Empty).share
-            ?: throw ApiException(500, "invalid_response", "服务器未返回分享信息")
+            ?: throw ApiException(500, "invalid_response", AppI18n.t("服务器未返回分享信息", "The server did not return share info"))
 
     suspend fun updateMemoShare(memoId: String, patch: JsonObject): MemoShare =
         execute(
             buildRequest("/api/v1/memos/${seg(memoId)}/share", "PATCH", emptyList(), patch.toString().toRequestBody(JSON_TYPE)),
             MemoShareResponse.serializer(),
             notifyUnauthorized = true,
-        ).share ?: throw ApiException(500, "invalid_response", "服务器未返回分享信息")
+        ).share ?: throw ApiException(500, "invalid_response", AppI18n.t("服务器未返回分享信息", "The server did not return share info"))
 
     suspend fun revokeMemoShare(memoId: String) {
         execute(
@@ -340,7 +341,7 @@ class ApiClient(
         )
     }
 
-    suspend fun restoreDefaultAiPrompts(locale: String = "zh-CN"): AiPromptRestoreDefaultsResponse =
+    suspend fun restoreDefaultAiPrompts(locale: String = AppI18n.apiLocale): AiPromptRestoreDefaultsResponse =
         execute(
             buildRequest(
                 path = "/api/v1/ai/prompts/restore-defaults",
@@ -473,7 +474,7 @@ class ApiClient(
         mimeType: String,
         onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): Resource {
-        require(file.isFile && file.length() > 0L) { "待上传的文件不存在或为空" }
+        require(file.isFile && file.length() > 0L) { AppI18n.t("待上传的文件不存在或为空", "The file to upload does not exist or is empty") }
         val totalBytes = file.length()
         val cleanName = filename.trim().ifEmpty { "attachment" }
         val cleanMime = mimeType.trim().ifEmpty { "application/octet-stream" }
@@ -484,7 +485,7 @@ class ApiClient(
             body = StartResourceUploadBody(cleanName, cleanMime, totalBytes),
         ).upload
         if (upload.partSize <= 0L || upload.partCount <= 0) {
-            throw ApiException(500, "invalid_upload_session", "服务器返回了无效的分片配置")
+            throw ApiException(500, "invalid_upload_session", AppI18n.t("服务器返回了无效的分片配置", "The server returned an invalid upload part configuration"))
         }
 
         val uploadHttp = http.newBuilder()
@@ -675,7 +676,11 @@ class ApiClient(
             return try {
                 EdgeJson.decodeFromString(deserializer, text)
             } catch (e: Exception) {
-                throw ApiException(it.code, "invalid_response", "服务器返回了无法解析的数据：${e.message}")
+                throw ApiException(
+                    it.code,
+                    "invalid_response",
+                    AppI18n.t("服务器返回了无法解析的数据：${e.message}", "The server returned unparseable data: ${e.message}"),
+                )
             }
         }
     }
@@ -696,7 +701,7 @@ class ApiClient(
                 while (remaining > 0L) {
                     val toRead = minOf(remaining, buffer.size.toLong()).toInt()
                     val read = raf.read(buffer, 0, toRead)
-                    if (read <= 0) throw IOException("文件在上传过程中发生变化")
+                    if (read <= 0) throw IOException(AppI18n.t("文件在上传过程中发生变化", "The file changed while uploading"))
                     sink.write(buffer, 0, read)
                     remaining -= read
                 }

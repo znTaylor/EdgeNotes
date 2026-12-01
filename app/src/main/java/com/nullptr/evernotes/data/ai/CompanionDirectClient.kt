@@ -14,6 +14,7 @@ import com.nullptr.evernotes.data.api.CompanionTurnCheckpointBody
 import com.nullptr.evernotes.data.api.CompanionTurnCompleteBody
 import com.nullptr.evernotes.data.api.EdgeJson
 import com.nullptr.evernotes.data.api.await
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -220,7 +221,11 @@ class CompanionDirectClient(baseHttp: OkHttpClient) {
                 todos.isEmpty() &&
                 questions.isEmpty()
             ) {
-                throw ApiException(502, "companion_generation_failed", "AI 伴侣未返回有效内容。")
+                throw ApiException(
+                    502,
+                    "companion_generation_failed",
+                    AppI18n.t("AI 伴侣未返回有效内容。", "AI Companion did not return valid content."),
+                )
             }
 
             val finalStatus = if (pauseAsk) "interrupted" else "completed"
@@ -270,10 +275,18 @@ class CompanionDirectClient(baseHttp: OkHttpClient) {
                 )
             }
             if (finishError is ResponseLimitException && completeAttempt.isSuccess) {
-                emit(CompanionStreamEvent.Error("companion_response_too_long", "单轮回复已达到长度上限，已保存当前内容。"))
+                emit(
+                    CompanionStreamEvent.Error(
+                        "companion_response_too_long",
+                        AppI18n.t(
+                            "单轮回复已达到长度上限，已保存当前内容。",
+                            "Response reached the single-turn length limit. Current content has been saved.",
+                        ),
+                    ),
+                )
             } else {
                 val code = failureCodeFor(finishError)
-                val msg = AiDirectClient.redactError(finishError.message ?: "AI 伴侣请求失败")
+                val msg = AiDirectClient.redactError(finishError.message ?: AppI18n.t("AI 伴侣请求失败", "AI Companion request failed"))
                 emit(CompanionStreamEvent.Error(code, msg))
             }
         }
@@ -293,7 +306,11 @@ class CompanionDirectClient(baseHttp: OkHttpClient) {
         try {
             response.use { res ->
                 if (res.code in 300..399) {
-                    throw ApiException(res.code, "companion_generation_failed", "模型服务返回了重定向 (HTTP ${res.code})")
+                    throw ApiException(
+                        res.code,
+                        "companion_generation_failed",
+                        AppI18n.t("模型服务返回了重定向 (HTTP ${res.code})", "Model service returned a redirect (HTTP ${res.code})"),
+                    )
                 }
                 if (!res.isSuccessful) {
                     val raw = runCatching { res.body.string() }.getOrDefault("")
@@ -321,7 +338,7 @@ class CompanionDirectClient(baseHttp: OkHttpClient) {
         onUsedRelay: suspend () -> Unit,
     ): Response {
         val parsedUrl = spec.url.toHttpUrlOrNull()
-            ?: throw ApiException(502, "companion_generation_failed", "无效的 AI 服务地址")
+            ?: throw ApiException(502, "companion_generation_failed", AppI18n.t("无效的 AI 服务地址", "Invalid AI service URL"))
         val directReq = Request.Builder()
             .url(parsedUrl)
             .post(spec.body.toRequestBody(JSON_MEDIA_TYPE))
@@ -381,7 +398,11 @@ class CompanionDirectClient(baseHttp: OkHttpClient) {
                 val obj = runCatching { EdgeJson.parseToJsonElement(payload).jsonObject }.getOrNull() ?: continue
                 val err = obj["error"] as? JsonObject
                 if (err != null) {
-                    throw ApiException(502, "companion_generation_failed", err["message"]?.jsonPrimitive?.contentOrNull ?: "模型返回错误")
+                    throw ApiException(
+                        502,
+                        "companion_generation_failed",
+                        err["message"]?.jsonPrimitive?.contentOrNull ?: AppI18n.t("模型返回错误", "Model returned an error"),
+                    )
                 }
                 val usage = obj["usage"] as? JsonObject
                 usage?.get("prompt_tokens")?.jsonPrimitive?.intOrNull?.let { inputTokens = it }
@@ -450,7 +471,11 @@ class CompanionDirectClient(baseHttp: OkHttpClient) {
             when (eventType) {
                 "error" -> {
                     val err = obj["error"] as? JsonObject
-                    throw ApiException(502, "companion_generation_failed", err?.get("message")?.jsonPrimitive?.contentOrNull ?: "Anthropic 返回错误")
+                    throw ApiException(
+                        502,
+                        "companion_generation_failed",
+                        err?.get("message")?.jsonPrimitive?.contentOrNull ?: AppI18n.t("Anthropic 返回错误", "Anthropic returned an error"),
+                    )
                 }
                 "message_start" -> {
                     val usage = (obj["message"] as? JsonObject)?.get("usage") as? JsonObject
@@ -531,7 +556,11 @@ class CompanionDirectClient(baseHttp: OkHttpClient) {
             val obj = runCatching { EdgeJson.parseToJsonElement(payload).jsonObject }.getOrNull() ?: continue
             val err = obj["error"] as? JsonObject
             if (err != null) {
-                throw ApiException(502, "companion_generation_failed", err["message"]?.jsonPrimitive?.contentOrNull ?: "Gemini 返回错误")
+                throw ApiException(
+                    502,
+                    "companion_generation_failed",
+                    err["message"]?.jsonPrimitive?.contentOrNull ?: AppI18n.t("Gemini 返回错误", "Gemini returned an error"),
+                )
             }
             val usage = obj["usageMetadata"] as? JsonObject
             usage?.get("promptTokenCount")?.jsonPrimitive?.intOrNull?.let { inputTokens = it }

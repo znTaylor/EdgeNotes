@@ -1,5 +1,6 @@
 package com.nullptr.evernotes.editor
 
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -59,7 +60,7 @@ class ImageExportBuffer {
 
         if (type == "imageExportError") {
             val msg = payload["message"]?.jsonPrimitive?.contentOrNull
-                ?.takeIf { it.isNotBlank() } ?: "生成长图失败"
+                ?.takeIf { it.isNotBlank() } ?: AppI18n.t("生成长图失败", "Failed to generate long image")
             return Result.Error(msg)
         }
 
@@ -75,10 +76,10 @@ class ImageExportBuffer {
             val clean = joined.trim()
             if (clean.isEmpty()) ByteArray(0) else Base64.getDecoder().decode(clean)
         }.getOrElse {
-            return Result.Error("导出的图片数据无效")
+            return Result.Error(AppI18n.t("导出的图片数据无效", "Exported image data is invalid"))
         }
         if (bytes.isEmpty()) {
-            return Result.Error("导出的图片数据为空")
+            return Result.Error(AppI18n.t("导出的图片数据为空", "Exported image data is empty"))
         }
 
         return Result.Complete(

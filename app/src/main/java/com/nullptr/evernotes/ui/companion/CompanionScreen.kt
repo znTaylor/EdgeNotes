@@ -81,12 +81,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nullptr.evernotes.data.ai.AiSkill
 import com.nullptr.evernotes.data.ai.AiSkillEngine
+import com.nullptr.evernotes.data.ai.localizedFor
 import com.nullptr.evernotes.data.api.CompanionAction
 import com.nullptr.evernotes.data.api.CompanionAnswer
 import com.nullptr.evernotes.data.api.CompanionMemory
 import com.nullptr.evernotes.data.api.CompanionQuestion
 import com.nullptr.evernotes.data.api.CompanionToolCall
 import com.nullptr.evernotes.data.api.CompanionTurn
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.ModernComposerBar
 import com.nullptr.evernotes.ui.common.ModernTextField
 import com.nullptr.evernotes.ui.common.displayTitle
@@ -111,9 +114,12 @@ fun CompanionScreen(
     var showSkillsManager by remember { mutableStateOf(false) }
     var confirmClearHistory by remember { mutableStateOf(false) }
 
+    val lang = LocalAppLanguage.current
     val allSkills by vm.allSkills.collectAsState()
-    val companionSkills = remember(allSkills) { allSkills.filter { it.enabled && it.supportsCompanion() } }
-    val activeSkills = vm.activeSkills()
+    val companionSkills = remember(allSkills, lang) {
+        allSkills.filter { it.enabled && it.supportsCompanion() }.map { it.localizedFor(lang) }
+    }
+    val activeSkills = vm.activeSkills().map { it.localizedFor(lang) }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
 
@@ -134,14 +140,14 @@ fun CompanionScreen(
                     containerColor = MaterialTheme.colorScheme.background,
                 ),
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("返回", "Back")) }
                 },
                 title = {
                     Column {
-                        Text("AI 伴侣", maxLines = 1)
+                        Text(tr("AI 伴侣", "AI Companion"), maxLines = 1)
                         val activeThread = vm.threads.firstOrNull { it.threadId == vm.activeThreadId }
                         Text(
-                            text = activeThread?.title ?: "新对话",
+                            text = activeThread?.title ?: tr("新对话", "New Chat"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -151,15 +157,15 @@ fun CompanionScreen(
                 },
                 actions = {
                     IconButton(onClick = { vm.startNewThread() }) {
-                        Icon(Icons.Default.AddComment, contentDescription = "新对话")
+                        Icon(Icons.Default.AddComment, contentDescription = tr("新对话", "New Chat"))
                     }
                     Box {
                         IconButton(onClick = { showThreadsMenu = true }) {
-                            Icon(Icons.Default.History, contentDescription = "历史对话")
+                            Icon(Icons.Default.History, contentDescription = tr("历史对话", "Chat History"))
                         }
                         DropdownMenu(expanded = showThreadsMenu, onDismissRequest = { showThreadsMenu = false }) {
                             if (vm.threads.isEmpty()) {
-                                DropdownMenuItem(text = { Text("暂无历史对话") }, onClick = { showThreadsMenu = false })
+                                DropdownMenuItem(text = { Text(tr("暂无历史对话", "No chat history")) }, onClick = { showThreadsMenu = false })
                             } else {
                                 vm.threads.take(15).forEach { thread ->
                                     val selected = thread.threadId == vm.activeThreadId
@@ -172,8 +178,12 @@ fun CompanionScreen(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
+                                                val updatedText = formatRelative(thread.updatedAt, lang = lang)
                                                 Text(
-                                                    "${thread.turnCount} 轮 · ${formatRelative(thread.updatedAt)}",
+                                                    tr(
+                                                        "${thread.turnCount} 轮 · $updatedText",
+                                                        "${thread.turnCount} ${if (thread.turnCount == 1) "turn" else "turns"} · $updatedText",
+                                                    ),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
@@ -192,23 +202,23 @@ fun CompanionScreen(
                         }
                     }
                     IconButton(onClick = { showMemoriesSheet = true }) {
-                        Icon(Icons.Default.Memory, contentDescription = "长期记忆 (${vm.memories.size})")
+                        Icon(Icons.Default.Memory, contentDescription = tr("长期记忆 (${vm.memories.size})", "Long-term Memories (${vm.memories.size})"))
                     }
                     Box {
                         IconButton(onClick = { showMoreMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                            Icon(Icons.Default.MoreVert, contentDescription = tr("更多", "More"))
                         }
                         DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                             DropdownMenuItem(
-                                text = { Text("管理技能库 (Skills)") },
+                                text = { Text(tr("管理技能库 (Skills)", "Manage Skills")) },
                                 onClick = { showMoreMenu = false; showSkillsManager = true },
                             )
                             DropdownMenuItem(
-                                text = { Text("刷新") },
+                                text = { Text(tr("刷新", "Refresh")) },
                                 onClick = { showMoreMenu = false; vm.reload(keepActiveThread = true) },
                             )
                             DropdownMenuItem(
-                                text = { Text("清空全部对话历史", color = MaterialTheme.colorScheme.error) },
+                                text = { Text(tr("清空全部对话历史", "Clear All Chat History"), color = MaterialTheme.colorScheme.error) },
                                 onClick = { showMoreMenu = false; confirmClearHistory = true },
                             )
                         }
@@ -236,40 +246,41 @@ fun CompanionScreen(
                 FilterChip(
                     selected = vm.allowNotes,
                     onClick = { vm.allowNotes = !vm.allowNotes },
-                    label = { Text("检索笔记") },
+                    label = { Text(tr("检索笔记", "Search Notes")) },
                 )
                 FilterChip(
                     selected = vm.allowWrites,
                     enabled = vm.allowNotes,
                     onClick = { vm.allowWrites = !vm.allowWrites },
-                    label = { Text("允许整理") },
+                    label = { Text(tr("允许整理", "Allow Edits")) },
                 )
                 FilterChip(
                     selected = vm.useMemory,
                     onClick = { vm.useMemory = !vm.useMemory },
-                    label = { Text("记忆 (${vm.memories.size})") },
+                    label = { Text(tr("记忆 (${vm.memories.size})", "Memories (${vm.memories.size})")) },
                 )
                 FilterChip(
                     selected = activeSkills.isNotEmpty(),
                     onClick = { showSkillsSheet = true },
                     leadingIcon = { Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(if (activeSkills.isEmpty()) "技能" else "技能 (${activeSkills.size})") },
+                    label = { Text(if (activeSkills.isEmpty()) tr("技能", "Skills") else tr("技能 (${activeSkills.size})", "Skills (${activeSkills.size})")) },
                 )
                 activeSkills.forEach { skill ->
                     InputChip(
                         selected = true,
                         onClick = { vm.removeActiveSkill(skill.id) },
                         label = { Text(skill.name, maxLines = 1) },
-                        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "移除技能", modifier = Modifier.size(16.dp)) },
+                        trailingIcon = { Icon(Icons.Default.Close, contentDescription = tr("移除技能", "Remove skill"), modifier = Modifier.size(16.dp)) },
                     )
                 }
                 vm.focus?.let { f ->
+                    val focusDisplayTitle = displayTitle(f.title, lang)
                     InputChip(
                         selected = true,
                         onClick = { vm.clearFocus() },
                         leadingIcon = { Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("上下文：${displayTitle(f.title)}", maxLines = 1) },
-                        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "清除上下文", modifier = Modifier.size(16.dp)) },
+                        label = { Text(tr("上下文：$focusDisplayTitle", "Context: $focusDisplayTitle"), maxLines = 1) },
+                        trailingIcon = { Icon(Icons.Default.Close, contentDescription = tr("清除上下文", "Clear context"), modifier = Modifier.size(16.dp)) },
                     )
                 }
             }
@@ -406,7 +417,7 @@ fun CompanionScreen(
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "立即运行技能",
+                                        contentDescription = tr("立即运行技能", "Run skill now"),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -424,7 +435,7 @@ fun CompanionScreen(
             ModernComposerBar(
                 value = input,
                 onValueChange = { input = it },
-                placeholder = "问问你的笔记库，或输入 / 调用技能…",
+                placeholder = tr("问问你的笔记库，或输入 / 调用技能…", "Ask your notes, or type / for skills…"),
                 onSend = {
                     if (input.isNotBlank() && !vm.isStreaming) {
                         val text = input
@@ -476,14 +487,21 @@ fun CompanionScreen(
     if (confirmClearHistory) {
         AlertDialog(
             onDismissRequest = { confirmClearHistory = false },
-            title = { Text("清空全部对话历史？") },
-            text = { Text("将删除该工作区下的 AI 伴侣历史对话记录（长期记忆保留），无法撤销。") },
+            title = { Text(tr("清空全部对话历史？", "Clear All Chat History?")) },
+            text = {
+                Text(
+                    tr(
+                        "将删除该工作区下的 AI 伴侣历史对话记录（长期记忆保留），无法撤销。",
+                        "This will permanently delete AI Companion chat history for this workspace (long-term memories are kept).",
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = { confirmClearHistory = false; vm.clearHistory() }) {
-                    Text("清空", color = MaterialTheme.colorScheme.error)
+                    Text(tr("清空", "Clear"), color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text(tr("取消", "Cancel")) } },
         )
     }
 }
@@ -496,13 +514,20 @@ private fun EmptyCompanionView(
     skills: List<AiSkill>,
     onSelectPrompt: (String) -> Unit,
 ) {
+    val lang = LocalAppLanguage.current
     val starters = buildList {
         if (hasFocusNote) {
-            add("总结「${displayTitle(focusTitle)}」的核心要点，并给出整理建议")
+            val title = displayTitle(focusTitle, lang)
+            add(
+                tr(
+                    "总结「$title」的核心要点，并给出整理建议",
+                    "Summarize the key points of \"$title\" and suggest ways to organize it",
+                ),
+            )
         }
-        add("帮我总结最近新增和修改过的重要笔记")
-        add("查看我在各笔记本里的待办事项并汇总")
-        add("帮我找找关于工作或学习规划的笔记")
+        add(tr("帮我总结最近新增和修改过的重要笔记", "Summarize my recently added and updated notes"))
+        add(tr("查看我在各笔记本里的待办事项并汇总", "Find and summarize to-dos across my notebooks"))
+        add(tr("帮我找找关于工作或学习规划的笔记", "Find notes related to work or study plans"))
     }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -511,10 +536,13 @@ private fun EmptyCompanionView(
     ) {
         Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
         Spacer(Modifier.height(10.dp))
-        Text("AI 伴侣", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(tr("AI 伴侣", "AI Companion"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         Text(
-            "可以跨笔记本搜索、总结关联内容，并按你的指令创建或整理笔记。",
+            tr(
+                "可以跨笔记本搜索、总结关联内容，并按你的指令创建或整理笔记。",
+                "Search across notebooks, summarize related notes, and create or organize notes on command.",
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -593,8 +621,16 @@ private fun CompanionTurnCard(
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "执行步骤：${turn.tools.size} 次工具调用" +
-                                if (turn.sources.isNotEmpty()) " · 引用 ${turn.sources.size} 篇笔记" else "",
+                            text = tr(
+                                "执行步骤：${turn.tools.size} 次工具调用" +
+                                    if (turn.sources.isNotEmpty()) " · 引用 ${turn.sources.size} 篇笔记" else "",
+                                "Steps: ${turn.tools.size} ${if (turn.tools.size == 1) "tool call" else "tool calls"}" +
+                                    if (turn.sources.isNotEmpty()) {
+                                        " · ${turn.sources.size} ${if (turn.sources.size == 1) "note" else "notes"} cited"
+                                    } else {
+                                        ""
+                                    },
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
@@ -694,7 +730,7 @@ private fun CompanionQuestionsCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("需要你确认以下问题后继续：", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(tr("需要你确认以下问题后继续：", "Please answer the following to continue:"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             for (q in questions) {
                 Text(q.prompt, style = MaterialTheme.typography.bodyMedium)
                 val opts = q.options.orEmpty()
@@ -720,7 +756,7 @@ private fun CompanionQuestionsCard(
                 ModernTextField(
                     value = textAnswers[q.id].orEmpty(),
                     onValueChange = { textAnswers[q.id] = it },
-                    placeholder = "补充说明（可选）",
+                    placeholder = tr("补充说明（可选）", "Additional notes (optional)"),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -738,7 +774,7 @@ private fun CompanionQuestionsCard(
                     }
                     onSubmit(answers)
                 }) {
-                    Text("提交并继续")
+                    Text(tr("提交并继续", "Submit & Continue"))
                 }
             }
         }
@@ -784,20 +820,21 @@ private fun StreamingTurnCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
+                    val runningTool = tools.lastOrNull { it.status == "running" }?.name.orEmpty()
                     Text(
                         text = if (tools.any { it.status == "running" }) {
-                            "正在执行工具 ${tools.lastOrNull { it.status == "running" }?.name.orEmpty()}…"
+                            tr("正在执行工具 $runningTool…", "Running tool $runningTool…")
                         } else {
-                            "思考与回复中…"
+                            tr("思考与回复中…", "Thinking and replying…")
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f),
                     )
                     if (usedRelay) {
-                        Text("经中继  ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tr("经中继  ", "Via relay  "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    TextButton(onClick = onStop) { Text("停止") }
+                    TextButton(onClick = onStop) { Text(tr("停止", "Stop")) }
                 }
 
                 if (tools.isNotEmpty() || process.isNotBlank()) {
@@ -843,19 +880,19 @@ private fun CompanionActionCard(
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = "待确认整理建议（${action.plan.kind}）",
+                text = tr("待确认整理建议（${action.plan.kind}）", "Pending Suggestion (${action.plan.kind})"),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold,
             )
-            action.plan.title?.let { Text("标题：$it", style = MaterialTheme.typography.bodyMedium) }
+            action.plan.title?.let { Text(tr("标题：$it", "Title: $it"), style = MaterialTheme.typography.bodyMedium) }
             if (action.plan.reason.isNotBlank()) {
                 Text(action.plan.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = onDismiss) { Text("忽略") }
-                Button(onClick = onApply) { Text("执行建议") }
+                OutlinedButton(onClick = onDismiss) { Text(tr("忽略", "Dismiss")) }
+                Button(onClick = onApply) { Text(tr("执行建议", "Apply")) }
             }
         }
     }
@@ -882,12 +919,12 @@ private fun CompanionMemoriesSheet(
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("AI 伴侣长期记忆 (${memories.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(tr("AI 伴侣长期记忆 (${memories.size})", "AI Companion Memories (${memories.size})"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ModernTextField(
                     value = newMemory,
                     onValueChange = { newMemory = it.take(500) },
-                    placeholder = "添加一条长期偏好或背景记忆…",
+                    placeholder = tr("添加一条长期偏好或背景记忆…", "Add a preference or background memory…"),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -898,12 +935,12 @@ private fun CompanionMemoriesSheet(
                         newMemory = ""
                     },
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "添加记忆")
+                    Icon(Icons.Default.Add, contentDescription = tr("添加记忆", "Add memory"))
                 }
             }
             HorizontalDivider()
             if (memories.isEmpty()) {
-                Text("暂无记忆记录", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 20.dp))
+                Text(tr("暂无记忆记录", "No memories yet"), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 20.dp))
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(memories, key = { it.id }) { mem ->
@@ -919,7 +956,7 @@ private fun CompanionMemoriesSheet(
                             ) {
                                 Text(mem.content, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 IconButton(onClick = { onDelete(mem) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "删除记忆", tint = MaterialTheme.colorScheme.outline)
+                                    Icon(Icons.Default.Delete, contentDescription = tr("删除记忆", "Delete memory"), tint = MaterialTheme.colorScheme.outline)
                                 }
                             }
                         }
@@ -953,21 +990,24 @@ private fun CompanionSkillsPickerSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "挂载对话技能 (${activeSkillIds.size}/3)",
+                    text = tr("挂载对话技能 (${activeSkillIds.size}/3)", "Active Chat Skills (${activeSkillIds.size}/3)"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onManage) { Text("管理 / 导入 SKILL.md") }
+                TextButton(onClick = onManage) { Text(tr("管理 / 导入 SKILL.md", "Manage / Import SKILL.md")) }
             }
             Text(
-                text = "挂载后 AI 伴侣在接下来的回答与工具调用中会自动遵守技能规范；也可以直接点击右侧发送图标单次运行。",
+                text = tr(
+                    "挂载后 AI 伴侣在接下来的回答与工具调用中会自动遵守技能规范；也可以直接点击右侧发送图标单次运行。",
+                    "Active skills guide the AI Companion's replies and tool calls in this chat. Tap the send icon on the right for a single run.",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             HorizontalDivider()
             if (skills.isEmpty()) {
-                Text("暂无已启用的伴侣技能", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 20.dp))
+                Text(tr("暂无已启用的伴侣技能", "No enabled Companion skills"), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 20.dp))
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(skills, key = { it.id }) { skill ->
@@ -1006,7 +1046,7 @@ private fun CompanionSkillsPickerSheet(
                                 IconButton(onClick = { onQuickRun(skill) }) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "运行技能",
+                                        contentDescription = tr("运行技能", "Run skill"),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp),
                                     )

@@ -7,6 +7,7 @@ import com.nullptr.evernotes.data.api.CreateMemoBody
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.session.SessionStore
 import com.nullptr.evernotes.editor.ResourceCache
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -77,12 +78,12 @@ class SyncCoordinator(
      */
     suspend fun materializeMemo(memoId: String): String = mutex.withLock {
         if (!memoId.startsWith("local:")) return@withLock memoId
-        val session = sessions.session.value ?: throw IOException("未登录")
+        val session = sessions.session.value ?: throw IOException(AppI18n.t("未登录", "Not signed in"))
         if (session.isLocal) return@withLock memoId
         val scope = session.scope
         local.remoteIdFor(scope, memoId)?.let { return@withLock it }
 
-        val memo = local.getMemo(scope, memoId) ?: throw IllegalStateException("本地笔记不存在")
+        val memo = local.getMemo(scope, memoId) ?: throw IllegalStateException(AppI18n.t("本地笔记不存在", "Local note does not exist"))
         val cleanMd = PendingResourceStore.stripLocalPlaceholdersFromMarkdown(memo.contentMarkdown)
         val created = clientFor(session).createMemo(
             CreateMemoBody(
@@ -133,7 +134,14 @@ class SyncCoordinator(
             local.setLastSyncedAt(scope, EdgeTime.now())
             val failed = pushed.failed + pushed.conflicted + again.failed + again.conflicted
             if (failed > 0) {
-                _state.update { it.copy(lastError = "有 $failed 条修改未能同步，可在设置中查看") }
+                _state.update {
+                    it.copy(
+                        lastError = AppI18n.t(
+                            "有 $failed 条修改未能同步，可在设置中查看",
+                            "$failed change(s) failed to sync. Check Settings for details.",
+                        ),
+                    )
+                }
                 if (shouldScheduleBackgroundRetry(sessions.session.value)) {
                     scheduleBackgroundRetry()
                 }
@@ -164,8 +172,11 @@ class SyncCoordinator(
 }
 
 fun describe(e: Throwable): String = when {
-    e is ApiException && e.isUnauthorized -> "登录已失效，请重新登录"
+    e is ApiException && e.isUnauthorized -> AppI18n.t("登录已失效，请重新登录", "Session expired. Please sign in again.")
     e is ApiException -> e.message
-    e is IOException -> "无法连接服务器，请检查网络（${e.message ?: e.javaClass.simpleName}）"
+    e is IOException -> AppI18n.t(
+        "无法连接服务器，请检查网络（${e.message ?: e.javaClass.simpleName}）",
+        "Cannot reach server. Check your network (${e.message ?: e.javaClass.simpleName}).",
+    )
     else -> e.message ?: e.javaClass.simpleName
 }

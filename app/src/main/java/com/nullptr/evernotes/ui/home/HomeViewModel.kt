@@ -13,6 +13,7 @@ import com.nullptr.evernotes.data.api.isInbox
 import com.nullptr.evernotes.data.db.MemoListRow
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.i18n.AppI18n
 import com.nullptr.evernotes.ui.theme.ThemeMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -39,7 +40,17 @@ sealed interface HomeSection {
 }
 
 internal fun resolveHomeMissingNotebookMessage(isLocal: Boolean): String =
-    if (isLocal) "还没有笔记本，请在侧边栏新建一个笔记本。" else "还没有笔记本。请先同步，或在侧边栏新建一个笔记本。"
+    if (isLocal) {
+        AppI18n.t(
+            "还没有笔记本，请在侧边栏新建一个笔记本。",
+            "No notebooks yet. Please create one from the sidebar.",
+        )
+    } else {
+        AppI18n.t(
+            "还没有笔记本。请先同步，或在侧边栏新建一个笔记本。",
+            "No notebooks yet. Please sync first, or create one from the sidebar.",
+        )
+    }
 
 internal fun shouldAllowHomeRefresh(session: Session?): Boolean =
     session != null && !session.isLocal
@@ -208,7 +219,14 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             runCatching { repo.createMemoFromTemplate(s, target, seed) }
                 .onSuccess { _openNote.emit(it.id) }
-                .onFailure { _messages.emit("从模板新建失败：${describe(it)}") }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "从模板新建失败：${describe(it)}",
+                            "Failed to create from template: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -221,7 +239,14 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                     if (parentId != null) expanded.value = expanded.value + parentId
                     selectNotebook(it.id)
                 }
-                .onFailure { _messages.emit("新建笔记本失败：${describe(it)}") }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "新建笔记本失败：${describe(it)}",
+                            "Failed to create notebook: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -230,8 +255,15 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         if (newName.isBlank()) return
         viewModelScope.launch {
             runCatching { repo.renameNotebook(s, id, newName) }
-                .onSuccess { _messages.emit("已重命名笔记本") }
-                .onFailure { _messages.emit("重命名失败：${describe(it)}") }
+                .onSuccess { _messages.emit(AppI18n.t("已重命名笔记本", "Notebook renamed")) }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "重命名失败：${describe(it)}",
+                            "Rename failed: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -240,9 +272,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             runCatching { repo.deleteNotebook(s, id) }
                 .onSuccess {
-                    _messages.emit("已删除笔记本（笔记已移入回收站）")
+                    _messages.emit(
+                        AppI18n.t(
+                            "已删除笔记本（笔记已移入回收站）",
+                            "Notebook deleted (notes moved to Trash)",
+                        ),
+                    )
                 }
-                .onFailure { _messages.emit("删除笔记本失败：${describe(it)}") }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "删除笔记本失败：${describe(it)}",
+                            "Failed to delete notebook: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -252,10 +296,20 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             runCatching { repo.togglePin(s, memoId) }
                 .onSuccess { updated ->
                     if (updated != null) {
-                        _messages.emit(if (updated.isPinned) "已置顶" else "已取消置顶")
+                        _messages.emit(
+                            if (updated.isPinned) AppI18n.t("已置顶", "Pinned")
+                            else AppI18n.t("已取消置顶", "Unpinned"),
+                        )
                     }
                 }
-                .onFailure { _messages.emit("操作失败：${describe(it)}") }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "操作失败：${describe(it)}",
+                            "Action failed: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -263,8 +317,15 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val s = sessionState.value ?: return
         viewModelScope.launch {
             runCatching { repo.moveMemo(s, memoId, targetNotebookId) }
-                .onSuccess { _messages.emit("已移动到目标笔记本") }
-                .onFailure { _messages.emit("移动失败：${describe(it)}") }
+                .onSuccess { _messages.emit(AppI18n.t("已移动到目标笔记本", "Moved to notebook")) }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "移动失败：${describe(it)}",
+                            "Move failed: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -272,8 +333,15 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val s = sessionState.value ?: return
         viewModelScope.launch {
             runCatching { repo.deleteMemo(s, id) }
-                .onSuccess { _messages.emit("已移到回收站") }
-                .onFailure { _messages.emit("删除失败：${describe(it)}") }
+                .onSuccess { _messages.emit(AppI18n.t("已移到回收站", "Moved to Trash")) }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "删除失败：${describe(it)}",
+                            "Delete failed: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -281,8 +349,15 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val s = sessionState.value ?: return
         viewModelScope.launch {
             runCatching { repo.restoreMemo(s, id) }
-                .onSuccess { _messages.emit("已从回收站恢复") }
-                .onFailure { _messages.emit("恢复失败：${describe(it)}") }
+                .onSuccess { _messages.emit(AppI18n.t("已从回收站恢复", "Restored from Trash")) }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "恢复失败：${describe(it)}",
+                            "Restore failed: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -290,8 +365,15 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val s = sessionState.value ?: return
         viewModelScope.launch {
             runCatching { repo.permanentDeleteMemo(s, id) }
-                .onSuccess { _messages.emit("已彻底删除") }
-                .onFailure { _messages.emit("彻底删除失败：${describe(it)}") }
+                .onSuccess { _messages.emit(AppI18n.t("已彻底删除", "Permanently deleted")) }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "彻底删除失败：${describe(it)}",
+                            "Permanent delete failed: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -299,8 +381,22 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val s = sessionState.value ?: return
         viewModelScope.launch {
             runCatching { repo.emptyTrash(s) }
-                .onSuccess { count -> _messages.emit("已清空回收站（共删除 $count 条）") }
-                .onFailure { _messages.emit("清空失败：${describe(it)}") }
+                .onSuccess { count ->
+                    _messages.emit(
+                        AppI18n.t(
+                            "已清空回收站（共删除 $count 条）",
+                            if (count == 1) "Trash emptied (1 note deleted)" else "Trash emptied ($count notes deleted)",
+                        ),
+                    )
+                }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "清空失败：${describe(it)}",
+                            "Empty Trash failed: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -314,9 +410,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                     if (selectedTag.value != null && MemoTags.hasExactTag(listOf(oldTag), selectedTag.value!!)) {
                         selectedTag.value = clean
                     }
-                    _messages.emit("已将标签 #$oldTag 重命名为 #$clean")
+                    _messages.emit(
+                        AppI18n.t(
+                            "已将标签 #$oldTag 重命名为 #$clean",
+                            "Renamed tag #$oldTag to #$clean",
+                        ),
+                    )
                 }
-                .onFailure { _messages.emit("重命名标签失败：${describe(it)}") }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "重命名标签失败：${describe(it)}",
+                            "Failed to rename tag: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -328,9 +436,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                     if (selectedTag.value != null && MemoTags.hasExactTag(listOf(tag), selectedTag.value!!)) {
                         selectedTag.value = null
                     }
-                    _messages.emit("已从笔记中移除标签 #$tag")
+                    _messages.emit(
+                        AppI18n.t(
+                            "已从笔记中移除标签 #$tag",
+                            "Removed tag #$tag from notes",
+                        ),
+                    )
                 }
-                .onFailure { _messages.emit("移除标签失败：${describe(it)}") }
+                .onFailure {
+                    _messages.emit(
+                        AppI18n.t(
+                            "移除标签失败：${describe(it)}",
+                            "Failed to remove tag: ${describe(it)}",
+                        ),
+                    )
+                }
         }
     }
 
@@ -339,8 +459,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         if (memoIds.isEmpty()) return
         viewModelScope.launch {
             val res = repo.batchMoveMemos(s, memoIds, targetNotebookId)
-            if (res.failed == 0) _messages.emit("已移动 ${res.succeeded} 条笔记")
-            else _messages.emit("移动完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条")
+            if (res.failed == 0) {
+                _messages.emit(
+                    AppI18n.t(
+                        "已移动 ${res.succeeded} 条笔记",
+                        if (res.succeeded == 1) "Moved 1 note" else "Moved ${res.succeeded} notes",
+                    ),
+                )
+            } else {
+                _messages.emit(
+                    AppI18n.t(
+                        "移动完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条",
+                        "Move complete: ${res.succeeded} succeeded, ${res.failed} failed",
+                    ),
+                )
+            }
             onDone()
         }
     }
@@ -350,8 +483,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         if (memoIds.isEmpty() || tagsToAdd.isEmpty()) return
         viewModelScope.launch {
             val res = repo.batchAddTagsToMemos(s, memoIds, tagsToAdd)
-            if (res.failed == 0) _messages.emit("已为 ${res.succeeded} 条笔记添加标签")
-            else _messages.emit("批量加标签完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条")
+            if (res.failed == 0) {
+                _messages.emit(
+                    AppI18n.t(
+                        "已为 ${res.succeeded} 条笔记添加标签",
+                        if (res.succeeded == 1) "Added tags to 1 note" else "Added tags to ${res.succeeded} notes",
+                    ),
+                )
+            } else {
+                _messages.emit(
+                    AppI18n.t(
+                        "批量加标签完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条",
+                        "Batch tag complete: ${res.succeeded} succeeded, ${res.failed} failed",
+                    ),
+                )
+            }
             onDone()
         }
     }
@@ -361,8 +507,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         if (memoIds.isEmpty()) return
         viewModelScope.launch {
             val res = repo.batchDeleteMemos(s, memoIds)
-            if (res.failed == 0) _messages.emit("已将 ${res.succeeded} 条笔记移入回收站")
-            else _messages.emit("批量删除完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条")
+            if (res.failed == 0) {
+                _messages.emit(
+                    AppI18n.t(
+                        "已将 ${res.succeeded} 条笔记移入回收站",
+                        if (res.succeeded == 1) "Moved 1 note to Trash" else "Moved ${res.succeeded} notes to Trash",
+                    ),
+                )
+            } else {
+                _messages.emit(
+                    AppI18n.t(
+                        "批量删除完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条",
+                        "Batch delete complete: ${res.succeeded} succeeded, ${res.failed} failed",
+                    ),
+                )
+            }
             onDone()
         }
     }
@@ -372,8 +531,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         if (memoIds.isEmpty()) return
         viewModelScope.launch {
             val res = repo.batchRestoreMemos(s, memoIds)
-            if (res.failed == 0) _messages.emit("已恢复 ${res.succeeded} 条笔记")
-            else _messages.emit("批量恢复完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条")
+            if (res.failed == 0) {
+                _messages.emit(
+                    AppI18n.t(
+                        "已恢复 ${res.succeeded} 条笔记",
+                        if (res.succeeded == 1) "Restored 1 note" else "Restored ${res.succeeded} notes",
+                    ),
+                )
+            } else {
+                _messages.emit(
+                    AppI18n.t(
+                        "批量恢复完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条",
+                        "Batch restore complete: ${res.succeeded} succeeded, ${res.failed} failed",
+                    ),
+                )
+            }
             onDone()
         }
     }
@@ -383,8 +555,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         if (memoIds.isEmpty()) return
         viewModelScope.launch {
             val res = repo.batchPermanentDeleteMemos(s, memoIds)
-            if (res.failed == 0) _messages.emit("已彻底删除 ${res.succeeded} 条笔记")
-            else _messages.emit("批量彻底删除完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条")
+            if (res.failed == 0) {
+                _messages.emit(
+                    AppI18n.t(
+                        "已彻底删除 ${res.succeeded} 条笔记",
+                        if (res.succeeded == 1) "Permanently deleted 1 note" else "Permanently deleted ${res.succeeded} notes",
+                    ),
+                )
+            } else {
+                _messages.emit(
+                    AppI18n.t(
+                        "批量彻底删除完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条",
+                        "Batch permanent delete complete: ${res.succeeded} succeeded, ${res.failed} failed",
+                    ),
+                )
+            }
             onDone()
         }
     }

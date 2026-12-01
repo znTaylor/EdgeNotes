@@ -1,6 +1,8 @@
 package com.nullptr.evernotes.data
 
 import android.content.Context
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.AppLanguage
 import com.nullptr.evernotes.ui.theme.AppTheme
 import com.nullptr.evernotes.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +14,11 @@ enum class DefaultEditorMode(val id: String, val label: String) {
     RichText("richtext", "富文本"),
     Outliner("outliner", "幕布大纲"),
     ;
+
+    fun localizedLabel(): String = when (this) {
+        RichText -> AppI18n.t("富文本", "Rich Text")
+        Outliner -> AppI18n.t("幕布大纲", "Outliner")
+    }
 
     companion object {
         fun fromId(id: String?): DefaultEditorMode =
@@ -57,7 +64,22 @@ class UiPreferences(context: Context) {
         _defaultEditorMode.value = mode
     }
 
-    /** Last notebook chosen in the sidebar; null means "全部笔记". */
+    private val _appLanguage = MutableStateFlow(
+        AppLanguage.fromId(prefs.getString(KEY_APP_LANGUAGE, null)),
+    )
+    val appLanguage: StateFlow<AppLanguage> = _appLanguage.asStateFlow()
+
+    init {
+        AppI18n.updatePreference(_appLanguage.value)
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        prefs.edit().putString(KEY_APP_LANGUAGE, language.id).apply()
+        _appLanguage.value = language
+        AppI18n.updatePreference(language)
+    }
+
+    /** Last notebook chosen in the sidebar; null means "All notes". */
     fun lastNotebookId(scope: String): String? = prefs.getString(key(scope), null)
 
     fun setLastNotebookId(scope: String, notebookId: String?) {
@@ -82,5 +104,6 @@ class UiPreferences(context: Context) {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_APP_THEME = "app_theme"
         const val KEY_DEFAULT_EDITOR_MODE = "default_editor_mode"
+        const val KEY_APP_LANGUAGE = "app_language"
     }
 }

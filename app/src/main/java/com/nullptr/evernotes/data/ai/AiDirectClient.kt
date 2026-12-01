@@ -8,6 +8,7 @@ import com.nullptr.evernotes.data.api.ApiClient
 import com.nullptr.evernotes.data.api.ApiException
 import com.nullptr.evernotes.data.api.EdgeJson
 import com.nullptr.evernotes.data.api.await
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,7 +88,10 @@ class AiDirectClient(baseHttp: OkHttpClient) {
                     throw ApiException(
                         status = res.code,
                         code = "ai_generation_failed",
-                        message = "模型服务返回了重定向 (HTTP ${res.code})，请将服务地址设为最终直连地址。",
+                        message = AppI18n.t(
+                            "模型服务返回了重定向 (HTTP ${res.code})，请将服务地址设为最终直连地址。",
+                            "The model service returned a redirect (HTTP ${res.code}). Please set the service URL to the final direct endpoint.",
+                        ),
                     )
                 }
                 if (!res.isSuccessful) {
@@ -148,7 +152,7 @@ class AiDirectClient(baseHttp: OkHttpClient) {
                         val streamError = json["error"] as? JsonObject
                         if (streamError != null) {
                             val msg = streamError["message"]?.jsonPrimitive?.contentOrNull
-                                ?: "模型服务返回错误。"
+                                ?: AppI18n.t("模型服务返回错误。", "The model service returned an error.")
                             emit(AiStreamEvent.Error("ai_generation_failed", redactError(msg)))
                             return@withContext
                         }
@@ -171,13 +175,21 @@ class AiDirectClient(baseHttp: OkHttpClient) {
                 }
 
                 if (!hasContent) {
-                    emit(AiStreamEvent.Error("ai_generation_failed", "AI 未返回有效内容。"))
+                    emit(
+                        AiStreamEvent.Error(
+                            "ai_generation_failed",
+                            AppI18n.t("AI 未返回有效内容。", "AI did not return valid content."),
+                        ),
+                    )
                     return@withContext
                 }
 
                 when (val end = streamEnd(finishReason, normalizer)) {
                     is StreamEnd.Interrupted -> emit(
-                        AiStreamEvent.Error("ai_stream_interrupted", "连接在 AI 完成生成前中断。"),
+                        AiStreamEvent.Error(
+                            "ai_stream_interrupted",
+                            AppI18n.t("连接在 AI 完成生成前中断。", "Connection interrupted before AI finished generating."),
+                        ),
                     )
                     is StreamEnd.Finished -> emit(
                         AiStreamEvent.Finish(
@@ -215,7 +227,14 @@ class AiDirectClient(baseHttp: OkHttpClient) {
         try {
             response.use { res ->
                 if (res.code in 300..399) {
-                    throw ApiException(res.code, "ai_tag_suggestions_failed", "模型服务返回了重定向 (HTTP ${res.code})。")
+                    throw ApiException(
+                        res.code,
+                        "ai_tag_suggestions_failed",
+                        AppI18n.t(
+                            "模型服务返回了重定向 (HTTP ${res.code})。",
+                            "The model service returned a redirect (HTTP ${res.code}).",
+                        ),
+                    )
                 }
                 if (!res.isSuccessful) {
                     val raw = runCatching { res.body.string() }.getOrDefault("")
@@ -278,7 +297,7 @@ class AiDirectClient(baseHttp: OkHttpClient) {
 
     private fun buildOkHttpRequest(spec: ProviderRequestSpec): Request {
         val parsed = spec.url.toHttpUrlOrNull()
-            ?: throw ApiException(502, "ai_generation_failed", "无效的 AI 服务地址。")
+            ?: throw invalidAiUrlException()
         val builder = Request.Builder()
             .url(parsed)
             .post(spec.body.toRequestBody(JSON_MEDIA_TYPE))
@@ -311,7 +330,7 @@ class AiDirectClient(baseHttp: OkHttpClient) {
         fun buildProviderRequest(prepared: AiPreparedGeneration): ProviderRequestSpec {
             val base = prepared.baseUrl.trim().trimEnd('/')
             if (!base.startsWith("http://", true) && !base.startsWith("https://", true)) {
-                throw ApiException(502, "ai_generation_failed", "无效的 AI 服务地址。")
+                throw invalidAiUrlException()
             }
             return when (prepared.provider) {
                 "anthropic" -> {
@@ -486,8 +505,11 @@ class AiDirectClient(baseHttp: OkHttpClient) {
             }.getOrNull()
             return fromJson?.takeIf { it.isNotBlank() }
                 ?: raw.trim().takeIf { it.isNotEmpty() }
-                ?: "模型服务返回 HTTP $statusCode"
+                ?: AppI18n.t("模型服务返回 HTTP $statusCode", "Model service returned HTTP $statusCode")
         }
+
+        private fun invalidAiUrlException(): ApiException =
+            ApiException(502, "ai_generation_failed", AppI18n.t("无效的 AI 服务地址。", "Invalid AI service URL."))
 
         fun parseTagSuggestions(
             text: String,

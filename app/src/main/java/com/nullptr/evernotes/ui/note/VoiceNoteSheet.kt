@@ -54,6 +54,8 @@ import androidx.core.content.ContextCompat
 import com.nullptr.evernotes.AppContainer
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.ModernTextField
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -145,7 +147,8 @@ fun VoiceNoteSheet(
         } catch (e: Exception) {
             runCatching { rec.release() }
             file.delete()
-            errorMessage = "无法启动录音：${e.message ?: "请检查麦克风权限"}"
+            val detail = e.message ?: AppI18n.t("请检查麦克风权限", "check microphone permission")
+            errorMessage = AppI18n.t("无法启动录音：$detail", "Unable to start recording: $detail")
             phase = VoicePhase.Idle
         }
     }
@@ -154,7 +157,7 @@ fun VoiceNoteSheet(
         releaseRecorderSafely()
         val file = recordedFile
         if (file == null || !file.isFile || file.length() <= 0L) {
-            errorMessage = "未录制到有效音频"
+            errorMessage = AppI18n.t("未录制到有效音频", "No valid audio recorded")
             phase = VoicePhase.Idle
             return
         }
@@ -165,7 +168,7 @@ fun VoiceNoteSheet(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) startRecording()
-        else errorMessage = "需要麦克风权限才能进行语音速记"
+        else errorMessage = AppI18n.t("需要麦克风权限才能进行语音速记", "Microphone permission is required for voice notes")
     }
 
     LaunchedEffect(phase) {
@@ -199,7 +202,7 @@ fun VoiceNoteSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
         ) {
-            Text("语音速记（录音转文字）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(tr("语音速记（录音转文字）", "Voice Note (Speech to Text)"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
             errorMessage?.let { err ->
                 Surface(
@@ -219,7 +222,10 @@ fun VoiceNoteSheet(
             when (phase) {
                 VoicePhase.Idle -> {
                     Text(
-                        "点击下方按钮开始录音，停止后将自动调用你在 EdgeEver 服务端配置的语音识别模型转成文字。",
+                        tr(
+                            "点击下方按钮开始录音，停止后将自动调用你在 EdgeEver 服务端配置的语音识别模型转成文字。",
+                            "Tap below to start recording. Once stopped, your configured EdgeEver speech model will transcribe it to text.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -236,7 +242,7 @@ fun VoiceNoteSheet(
                     ) {
                         Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("开始录音")
+                        Text(tr("开始录音", "Start recording"))
                     }
                 }
 
@@ -259,7 +265,7 @@ fun VoiceNoteSheet(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Spacer(Modifier.height(4.dp))
-                            Text("正在录音…", style = MaterialTheme.typography.bodySmall)
+                            Text(tr("正在录音…", "Recording…"), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     Button(
@@ -268,7 +274,7 @@ fun VoiceNoteSheet(
                     ) {
                         Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("停止并转写")
+                        Text(tr("停止并转写", "Stop & transcribe"))
                     }
                 }
 
@@ -280,7 +286,7 @@ fun VoiceNoteSheet(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text("正在上传并识别语音…")
+                        Text(tr("正在上传并识别语音…", "Uploading and transcribing audio…"))
                     }
                 }
 
@@ -288,13 +294,17 @@ fun VoiceNoteSheet(
                     ModernTextField(
                         value = transcript,
                         onValueChange = { transcript = it },
-                        label = if (usedRelay) "转写结果（经中继，可编辑）" else "转写结果（可编辑）",
+                        label = if (usedRelay) {
+                            tr("转写结果（经中继，可编辑）", "Transcript (via relay, editable)")
+                        } else {
+                            tr("转写结果（可编辑）", "Transcript (editable)")
+                        },
                         minLines = 3,
                         maxLines = 8,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("同时附上原始录音附件 (.m4a)", modifier = Modifier.weight(1f))
+                        Text(tr("同时附上原始录音附件 (.m4a)", "Also attach original recording (.m4a)"), modifier = Modifier.weight(1f))
                         Switch(checked = attachAudio, onCheckedChange = { attachAudio = it })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -302,10 +312,10 @@ fun VoiceNoteSheet(
                             OutlinedButton(onClick = ::transcribeCurrentFile) {
                                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("重试转写")
+                                Text(tr("重试转写", "Retry"))
                             }
                         } else {
-                            TextButton(onClick = ::startRecording) { Text("重录") }
+                            TextButton(onClick = ::startRecording) { Text(tr("重录", "Re-record")) }
                         }
                         Spacer(Modifier.weight(1f))
                         if (canInsertIntoCurrentNote) {
@@ -325,7 +335,7 @@ fun VoiceNoteSheet(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (transcript.isBlank()) "仅附录音" else "插入正文")
+                                Text(if (transcript.isBlank()) tr("仅附录音", "Attach audio only") else tr("插入正文", "Insert into note"))
                             }
                         }
                         OutlinedButton(
@@ -340,7 +350,7 @@ fun VoiceNoteSheet(
                         ) {
                             Icon(Icons.AutoMirrored.Filled.NoteAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("存为新笔记")
+                            Text(tr("存为新笔记", "Save as new note"))
                         }
                     }
                 }

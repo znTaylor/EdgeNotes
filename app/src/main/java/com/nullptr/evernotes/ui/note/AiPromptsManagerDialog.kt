@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -55,14 +56,30 @@ import com.nullptr.evernotes.data.api.AiPromptCreateBody
 import com.nullptr.evernotes.data.api.AiPromptTemplate
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.ModernTextField
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-private val PARAM_KINDS = listOf("none" to "无额外参数", "target-language" to "需选目标语言", "tone" to "需选语气")
-private val RESULT_MODES = listOf("both" to "可追加/替换", "append" to "仅追加", "replace" to "仅替换")
+private val PARAM_KIND_KEYS = listOf("none", "target-language", "tone")
+private val RESULT_MODE_KEYS = listOf("both", "append", "replace")
+
+@Composable
+private fun paramKindLabel(kind: String): String = when (kind) {
+    "target-language" -> tr("需选目标语言", "Target language")
+    "tone" -> tr("需选语气", "Tone")
+    else -> tr("无额外参数", "No extra parameter")
+}
+
+@Composable
+private fun resultModeLabel(mode: String): String = when (mode) {
+    "append" -> tr("仅追加", "Append only")
+    "replace" -> tr("仅替换", "Replace only")
+    else -> tr("可追加/替换", "Append or replace")
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -73,6 +90,7 @@ fun AiPromptsManagerDialog(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val appLang = LocalAppLanguage.current
     val api = remember(session) { container.clientFor(session) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
@@ -84,10 +102,10 @@ fun AiPromptsManagerDialog(
     var creatingNew by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<AiPromptTemplate?>(null) }
 
-    LaunchedEffect(session.scope, reloadNonce) {
+    LaunchedEffect(session.scope, reloadNonce, appLang) {
         loading = true
         error = null
-        runCatching { api.listAiPrompts("zh-CN") }
+        runCatching { api.listAiPrompts(appLang.apiLocale) }
             .onSuccess { list ->
                 prompts = list
                 onPromptsChanged(list)
@@ -103,7 +121,7 @@ fun AiPromptsManagerDialog(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("管理 AI 提示词", maxLines = 1) },
+                    title = { Text(tr("管理 AI 提示词", "Manage AI Prompts"), maxLines = 1) },
                     actions = {
                         TextButton(
                             enabled = !busy && !loading,
@@ -111,7 +129,7 @@ fun AiPromptsManagerDialog(
                                 busy = true
                                 error = null
                                 scope.launch {
-                                    runCatching { api.restoreDefaultAiPrompts("zh-CN") }
+                                    runCatching { api.restoreDefaultAiPrompts(appLang.apiLocale) }
                                         .onSuccess { res ->
                                             prompts = res.prompts
                                             onPromptsChanged(res.prompts)
@@ -122,13 +140,14 @@ fun AiPromptsManagerDialog(
                             },
                         ) {
                             Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(" 恢复默认")
+                            Spacer(Modifier.width(4.dp))
+                            Text(tr("恢复默认", "Restore defaults"))
                         }
                         IconButton(enabled = !busy, onClick = { creatingNew = true }) {
-                            Icon(Icons.Default.Add, contentDescription = "新建提示词")
+                            Icon(Icons.Default.Add, contentDescription = tr("新建提示词", "New prompt"))
                         }
                         IconButton(enabled = !busy, onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭")
+                            Icon(Icons.Default.Close, contentDescription = tr("关闭", "Close"))
                         }
                     },
                 )
@@ -149,7 +168,10 @@ fun AiPromptsManagerDialog(
                         CircularProgressIndicator()
                     }
                     prompts.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("暂无提示词模板，点右上角 + 新增", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            tr("暂无提示词模板，点右上角 + 新增", "No prompt templates yet. Tap + in the top right to add one."),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     else -> {
                         val customList = prompts.filter { it.origin == "custom" }
@@ -161,7 +183,7 @@ fun AiPromptsManagerDialog(
                             if (customList.isNotEmpty()) {
                                 item {
                                     Text(
-                                        "自定义提示词 (${customList.size})",
+                                        tr("自定义提示词 (${customList.size})", "Custom Prompts (${customList.size})"),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(top = 8.dp),
@@ -178,7 +200,7 @@ fun AiPromptsManagerDialog(
                             if (defaultList.isNotEmpty()) {
                                 item {
                                     Text(
-                                        "内置模板 (${defaultList.size})",
+                                        tr("内置模板 (${defaultList.size})", "Built-in Templates (${defaultList.size})"),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(top = 8.dp),
@@ -210,7 +232,7 @@ fun AiPromptsManagerDialog(
 
         AlertDialog(
             onDismissRequest = { if (!busy) { creatingNew = false; editingTarget = null } },
-            title = { Text(if (target == null) "新建提示词" else "编辑提示词") },
+            title = { Text(if (target == null) tr("新建提示词", "New Prompt") else tr("编辑提示词", "Edit Prompt")) },
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -219,35 +241,35 @@ fun AiPromptsManagerDialog(
                     ModernTextField(
                         value = name,
                         onValueChange = { name = it.take(80) },
-                        label = "名称",
+                        label = tr("名称", "Name"),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     ModernTextField(
                         value = desc,
                         onValueChange = { desc = it.take(200) },
-                        label = "简短说明（可选）",
+                        label = tr("简短说明（可选）", "Short description (optional)"),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     ModernTextField(
                         value = instruction,
                         onValueChange = { instruction = it.take(2000) },
-                        label = "AI 指令",
+                        label = tr("AI 指令", "AI instruction"),
                         minLines = 3,
                         maxLines = 6,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Text("参数要求", style = MaterialTheme.typography.labelMedium)
+                    Text(tr("参数要求", "Parameter"), style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((k, label) in PARAM_KINDS) {
-                            FilterChip(selected = paramKind == k, onClick = { paramKind = k }, label = { Text(label) })
+                        for (k in PARAM_KIND_KEYS) {
+                            FilterChip(selected = paramKind == k, onClick = { paramKind = k }, label = { Text(paramKindLabel(k)) })
                         }
                     }
-                    Text("结果落回模式", style = MaterialTheme.typography.labelMedium)
+                    Text(tr("结果落回模式", "Apply mode"), style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((k, label) in RESULT_MODES) {
-                            FilterChip(selected = resultMode == k, onClick = { resultMode = k }, label = { Text(label) })
+                        for (k in RESULT_MODE_KEYS) {
+                            FilterChip(selected = resultMode == k, onClick = { resultMode = k }, label = { Text(resultModeLabel(k)) })
                         }
                     }
                 }
@@ -293,11 +315,11 @@ fun AiPromptsManagerDialog(
                             busy = false
                         }
                     },
-                ) { Text("保存") }
+                ) { Text(tr("保存", "Save")) }
             },
             dismissButton = {
                 TextButton(enabled = !busy, onClick = { creatingNew = false; editingTarget = null }) {
-                    Text("取消")
+                    Text(tr("取消", "Cancel"))
                 }
             },
         )
@@ -306,11 +328,17 @@ fun AiPromptsManagerDialog(
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { if (!busy) deleteTarget = null },
-            title = { Text("删除提示词「${target.name}」？") },
+            title = { Text(tr("删除提示词「${target.name}」？", "Delete prompt \"${target.name}\"?")) },
             text = {
                 Text(
-                    if (target.origin == "custom") "删除后无法撤回。"
-                    else "内置模板删除后，可通过右上角「恢复默认」重新找回。",
+                    if (target.origin == "custom") {
+                        tr("删除后无法撤回。", "This cannot be undone.")
+                    } else {
+                        tr(
+                            "内置模板删除后，可通过右上角「恢复默认」重新找回。",
+                            "Built-in templates can be restored anytime via \"Restore defaults\" at the top right.",
+                        )
+                    },
                 )
             },
             confirmButton = {
@@ -329,10 +357,10 @@ fun AiPromptsManagerDialog(
                             busy = false
                         }
                     },
-                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                ) { Text(tr("删除", "Delete"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(enabled = !busy, onClick = { deleteTarget = null }) { Text("取消") }
+                TextButton(enabled = !busy, onClick = { deleteTarget = null }) { Text(tr("取消", "Cancel")) }
             },
         )
     }
@@ -369,7 +397,7 @@ private fun PromptTemplateCard(
                 )
             }
             IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.outline)
+                Icon(Icons.Default.Delete, contentDescription = tr("删除", "Delete"), tint = MaterialTheme.colorScheme.outline)
             }
         }
     }

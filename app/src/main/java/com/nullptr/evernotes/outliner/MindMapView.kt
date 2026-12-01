@@ -79,6 +79,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.ModernTextField
 import com.nullptr.evernotes.ui.theme.LocalDarkTheme
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
@@ -161,6 +164,9 @@ fun MindMapView(
         ceil(220f * densityPx).toInt().coerceAtLeast(100)
     }
     val noteGapPx = remember(densityPx) { 4f * densityPx }
+    val lang = LocalAppLanguage.current
+    val centralTopicLabel = tr("中心主题", "Central Topic")
+    val emptyNodeLabel = tr("空白节点", "Empty Node")
 
     val prepared = remember(
         rootTitle,
@@ -172,17 +178,20 @@ fun MindMapView(
         noteFont,
         densityPx,
         fontScale,
+        lang,
+        centralTopicLabel,
+        emptyNodeLabel,
     ) {
         val textLayouts = HashMap<MindMapMeasureKey, MindMapMeasuredText>()
         val computedScene = MindMapLayout.compute(
-            rootTitle = rootTitle,
+            rootTitle = rootTitle.trim().ifEmpty { centralTopicLabel },
             doc = state.doc,
             zoomedRootId = state.zoomedRootId,
             direction = direction,
         ) { title, notePreview, headingLevel, isRoot ->
             val key = MindMapMeasureKey(title, notePreview, headingLevel, isRoot)
             val cached = textLayouts.getOrPut(key) {
-                val displayText = title.ifBlank { if (isRoot) "中心主题" else "空白节点" }
+                val displayText = title.ifBlank { if (isRoot) centralTopicLabel else emptyNodeLabel }
                 val annotatedTitle = OutlineInlineFormatter.formatReadOnly(displayText, inlineStyles)
                 val titleSizeSp = when {
                     isRoot -> 16.sp
@@ -577,7 +586,7 @@ fun MindMapView(
                         modifier = Modifier.clickable { controller.zoomTo(null) },
                     ) {
                         Text(
-                            text = "聚焦：${scene.rootBox.title} · 返回全图",
+                            text = tr("聚焦：${scene.rootBox.title} · 返回全图", "Focus: ${scene.rootBox.title} · Show All"),
                             style = MaterialTheme.typography.labelMedium,
                             color = colorScheme.primary,
                             maxLines = 1,
@@ -594,7 +603,7 @@ fun MindMapView(
                         shadowElevation = 2.dp,
                     ) {
                         Text(
-                            text = "只读浏览",
+                            text = tr("只读浏览", "Read-only"),
                             style = MaterialTheme.typography.labelMedium,
                             color = colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -683,7 +692,7 @@ fun MindMapView(
                             MindMapExporter.sharePng(context, file, exportTitle)
                         } catch (t: Throwable) {
                             if (t is CancellationException) throw t
-                            onExportError(t.message ?: "导出思维导图 PNG 失败")
+                            onExportError(t.message ?: AppI18n.t("导出思维导图 PNG 失败", "Failed to export mind map PNG"))
                         } finally {
                             isExporting = false
                         }
@@ -754,25 +763,25 @@ private fun SelectedNodeFloatingBar(
         ) {
             MindMapPillButton(
                 icon = Icons.Filled.Edit,
-                label = "编辑",
+                label = tr("编辑", "Edit"),
                 enabled = canMutate,
                 onClick = onEdit,
             )
             MindMapPillButton(
                 icon = Icons.Filled.Add,
-                label = "加子节点",
+                label = tr("加子节点", "Add Child"),
                 enabled = canMutate,
                 onClick = onAddChild,
             )
             MindMapPillButton(
                 icon = if (node.collapsed) Icons.Filled.UnfoldMore else Icons.Filled.UnfoldLess,
-                label = if (node.collapsed) "展开" else "折叠",
+                label = if (node.collapsed) tr("展开", "Expand") else tr("折叠", "Collapse"),
                 enabled = hasChildren,
                 onClick = onToggleCollapse,
             )
             MindMapPillButton(
                 icon = Icons.AutoMirrored.Filled.FormatListBulleted,
-                label = "跳到大纲",
+                label = tr("跳到大纲", "Go to Outline"),
                 enabled = true,
                 onClick = onJumpToOutliner,
             )
@@ -782,7 +791,7 @@ private fun SelectedNodeFloatingBar(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
-                    contentDescription = "取消选中",
+                    contentDescription = tr("取消选中", "Deselect"),
                     tint = colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp),
                 )
@@ -818,25 +827,28 @@ private fun MindMapControlPill(
         ) {
             MindMapPillButton(
                 icon = Icons.Filled.CenterFocusStrong,
-                label = "适配居中",
+                label = tr("适配居中", "Fit"),
                 enabled = true,
                 onClick = onFitCenter,
             )
             MindMapPillButton(
                 icon = Icons.Filled.AccountTree,
-                label = direction.label,
+                label = when (direction) {
+                    MindMapDirection.RightOnly -> tr("向右", "Right")
+                    MindMapDirection.BalancedBothSides -> tr("双侧", "Balanced")
+                },
                 enabled = true,
                 onClick = onToggleDirection,
             )
             MindMapPillButton(
                 icon = if (hasAnyCollapsed) Icons.Filled.UnfoldMore else Icons.Filled.UnfoldLess,
-                label = if (hasAnyCollapsed) "展开" else "收起至一级",
+                label = if (hasAnyCollapsed) tr("展开", "Expand") else tr("收起至一级", "Collapse L1"),
                 enabled = hasAnyCollapsed || hasAnyCollapsible,
                 onClick = onToggleExpandAll,
             )
             MindMapPillButton(
                 icon = Icons.Filled.Share,
-                label = if (isExporting) "导出中..." else "导出 PNG",
+                label = if (isExporting) tr("导出中...", "Exporting...") else tr("导出 PNG", "Export PNG"),
                 enabled = !isExporting,
                 onClick = onExportPng,
             )
@@ -887,7 +899,7 @@ private fun MindMapNodeEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑节点") },
+        title = { Text(tr("编辑节点", "Edit Node")) },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -898,28 +910,28 @@ private fun MindMapNodeEditDialog(
                     onValueChange = { raw ->
                         draftText = raw.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ')
                     },
-                    label = "节点内容",
-                    placeholder = "输入节点标题...",
+                    label = tr("节点内容", "Node Content"),
+                    placeholder = tr("输入节点标题...", "Enter node title..."),
                     maxLines = 4,
                 )
                 ModernTextField(
                     value = draftNote,
                     onValueChange = { draftNote = it },
-                    label = "备注",
-                    placeholder = "可选小字备注...",
+                    label = tr("备注", "Note"),
+                    placeholder = tr("可选小字备注...", "Optional sub-note..."),
                     maxLines = 4,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "节点状态",
+                        text = tr("节点状态", "Node Status"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
-                            OutlineTaskState.None to "普通",
-                            OutlineTaskState.Unchecked to "待办",
-                            OutlineTaskState.Checked to "已完成",
+                            OutlineTaskState.None to tr("普通", "Normal"),
+                            OutlineTaskState.Unchecked to tr("待办", "To-Do"),
+                            OutlineTaskState.Checked to tr("已完成", "Done"),
                         ).forEach { (stateOption, title) ->
                             FilterChip(
                                 selected = draftTaskState == stateOption,
@@ -933,12 +945,12 @@ private fun MindMapNodeEditDialog(
         },
         confirmButton = {
             TextButton(onClick = { onSave(draftText, draftNote, draftTaskState) }) {
-                Text("保存")
+                Text(tr("保存", "Save"))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text(tr("取消", "Cancel"))
             }
         },
     )

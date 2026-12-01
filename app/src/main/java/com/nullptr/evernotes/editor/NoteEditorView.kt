@@ -22,6 +22,7 @@ import androidx.webkit.WebViewClientCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.nullptr.evernotes.data.api.EdgeJson
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -133,10 +134,11 @@ internal fun buildConfigureOptionsJson(
     mode: EditorContentSource.Mode,
     dark: Boolean,
     placeholder: String,
+    locale: String = AppI18n.apiLocale,
 ): JsonObject = JsonObject(
     mapOf(
         "mode" to JsonPrimitive(mode.wire),
-        "locale" to JsonPrimitive("zh-CN"),
+        "locale" to JsonPrimitive(locale),
         "theme" to JsonPrimitive(if (dark) "dark" else "light"),
         "placeholder" to JsonPrimitive(placeholder),
     ),
@@ -288,9 +290,14 @@ class NoteEditorView(
 
     // Native → editor
 
-    fun configure(mode: EditorContentSource.Mode, dark: Boolean, placeholder: String) {
+    fun configure(
+        mode: EditorContentSource.Mode,
+        dark: Boolean,
+        placeholder: String,
+        locale: String = AppI18n.apiLocale,
+    ) {
         clearSelectionLatches()
-        val options = buildConfigureOptionsJson(mode, dark, placeholder)
+        val options = buildConfigureOptionsJson(mode, dark, placeholder, locale)
         evaluateJavascript("window.__edgenotesLastCaptured=null;window.EdgeEverEditor&&window.EdgeEverEditor.configure($options);", null)
     }
 
@@ -310,9 +317,10 @@ class NoteEditorView(
         dark: Boolean,
         placeholder: String,
         isNewEmptyNote: Boolean,
+        locale: String = AppI18n.apiLocale,
     ) {
         clearSelectionLatches()
-        val optsB64 = buildConfigureOptionsJson(EditorContentSource.Mode.Editor, dark, placeholder)
+        val optsB64 = buildConfigureOptionsJson(EditorContentSource.Mode.Editor, dark, placeholder, locale)
             .toString()
             .toBase64()
         val payloadB64 = decision.payload.toBase64()
@@ -385,7 +393,9 @@ class NoteEditorView(
                     mapOf(
                         "type" to kotlinx.serialization.json.JsonPrimitive("imageExportError"),
                         "requestId" to kotlinx.serialization.json.JsonPrimitive(requestId),
-                        "message" to kotlinx.serialization.json.JsonPrimitive("编辑器尚未就绪"),
+                        "message" to kotlinx.serialization.json.JsonPrimitive(
+                            AppI18n.t("编辑器尚未就绪", "Editor is not ready yet"),
+                        ),
                     ),
                 ),
             )
@@ -393,11 +403,19 @@ class NoteEditorView(
         }
         val reqB64 = Base64.encodeToString(requestJson.toString().toByteArray(), Base64.NO_WRAP)
         val reqIdLiteral = EdgeJson.encodeToString(kotlinx.serialization.json.JsonPrimitive(requestId))
+        val unsupportedExportMsgLiteral = EdgeJson.encodeToString(
+            JsonPrimitive(
+                AppI18n.t(
+                    "当前编辑器版本不支持导出长图",
+                    "This editor version does not support exporting long images",
+                ),
+            ),
+        )
         val js = """
             (function(){
               try {
                 if (!window.EdgeEverEditor || typeof window.EdgeEverEditor.exportImage !== 'function') {
-                  window.webkit.messageHandlers.edgeever.postMessage({type:'imageExportError', requestId:$reqIdLiteral, message:'当前编辑器版本不支持导出长图'});
+                  window.webkit.messageHandlers.edgeever.postMessage({type:'imageExportError', requestId:$reqIdLiteral, message:$unsupportedExportMsgLiteral});
                   return false;
                 }
                 var bin = atob('$reqB64');
@@ -612,6 +630,7 @@ class NoteEditorView(
         markdown: String,
         append: Boolean,
         dark: Boolean,
+        locale: String = AppI18n.apiLocale,
     ): Pair<String, String>? = suspendCancellableCoroutine { cont ->
         if (!isReady || markdown.isBlank()) {
             cont.resume(null)
@@ -620,6 +639,7 @@ class NoteEditorView(
         val markdownB64 = markdown.toBase64()
         val modeValue = if (append) "append" else "replace"
         val themeName = if (dark) "dark" else "light"
+        val localeLiteral = EdgeJson.encodeToString(JsonPrimitive(locale))
         val js = """
             (function(){
               function dec(b64){
@@ -635,7 +655,7 @@ class NoteEditorView(
               var applied = false;
               var out = null;
               try {
-                ed.configure({ mode: 'editor', locale: 'zh-CN', theme: '$themeName' });
+                ed.configure({ mode: 'editor', locale: $localeLiteral, theme: '$themeName' });
                 var mdText = dec('$markdownB64');
                 applied = ed.applySelectionDraft(mdText, '$modeValue') === true;
                 if (applied) {
@@ -649,7 +669,7 @@ class NoteEditorView(
                 out = null;
               } finally {
                 try {
-                  ed.configure({ mode: 'viewer', locale: 'zh-CN', theme: '$themeName' });
+                  ed.configure({ mode: 'viewer', locale: $localeLiteral, theme: '$themeName' });
                 } catch (_) {}
                 var restoreViewer = function () {
                   try {
@@ -777,6 +797,7 @@ class NoteEditorView(
     private fun syncAskAiMenuItem(menu: Menu?): Boolean {
         if (menu == null) return false
         val existing = menu.findItem(MENU_ID_ASK_AI)
+        val askAiTitle = AppI18n.t("询问 AI", "Ask AI")
         return when (
             resolveAskAiMenuSyncOp(
                 canAskAi = canAskAiSelection(),
@@ -786,11 +807,12 @@ class NoteEditorView(
             )
         ) {
             AskAiMenuSyncOp.Add -> {
-                menu.add(Menu.NONE, MENU_ID_ASK_AI, Menu.FIRST, ASK_AI_MENU_TITLE)
+                menu.add(Menu.NONE, MENU_ID_ASK_AI, Menu.FIRST, askAiTitle)
                     .setShowAsActionFlags(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
                 true
             }
             AskAiMenuSyncOp.Reveal -> {
+                existing?.title = askAiTitle
                 existing?.isVisible = true
                 existing?.isEnabled = true
                 true
@@ -799,7 +821,14 @@ class NoteEditorView(
                 menu.removeItem(MENU_ID_ASK_AI)
                 true
             }
-            AskAiMenuSyncOp.None -> false
+            AskAiMenuSyncOp.None -> {
+                if (existing != null && existing.title != askAiTitle) {
+                    existing.title = askAiTitle
+                    true
+                } else {
+                    false
+                }
+            }
         }
     }
 
@@ -924,7 +953,6 @@ class NoteEditorView(
         private const val BRIDGE_NAME = "EdgeNotesBridge"
         private const val HEAD_SCAN_BYTES = 4096
         internal const val MENU_ID_ASK_AI = 0x454E4149
-        private const val ASK_AI_MENU_TITLE = "询问 AI"
         private const val ACTION_MODE_CAPTURE_TIMEOUT_MS = 500L
         internal const val LATCHED_SELECTION_TTL_MS = 3000L
 

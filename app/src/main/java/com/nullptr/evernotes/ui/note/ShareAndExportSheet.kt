@@ -73,6 +73,9 @@ import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.editor.ImageExportBuffer
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
 import kotlinx.coroutines.Dispatchers
@@ -91,9 +94,16 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-internal enum class ShareTab(val label: String) {
-    PublicLink("公开链接"),
-    Export("长图 / 导出"),
+internal enum class ShareTab {
+    PublicLink,
+    Export,
+    ;
+
+    @Composable
+    fun localizedLabel(): String = when (this) {
+        PublicLink -> tr("公开链接", "Public Link")
+        Export -> tr("长图 / 导出", "Image / Export")
+    }
 }
 
 internal data class ShareExportUiPolicy(
@@ -111,7 +121,7 @@ internal fun resolveShareExportUiPolicy(
     val canPublicLink = LocalWorkspaceRules.capabilitiesFor(session).publicShareLink
     val isLocalOnly = !canPublicLink || memoId.startsWith("local:") || contentHash.startsWith("local:")
     return ShareExportUiPolicy(
-        title = if (canPublicLink) "分享与导出" else "导出笔记",
+        title = if (canPublicLink) AppI18n.t("分享与导出", "Share & Export") else AppI18n.t("导出笔记", "Export Note"),
         showPublicLinkTab = canPublicLink,
         initialTab = if (isLocalOnly) ShareTab.Export else ShareTab.PublicLink,
         isLocalOnlyMemo = isLocalOnly,
@@ -120,20 +130,48 @@ internal fun resolveShareExportUiPolicy(
 
 enum class ExportImageIntent { Share, Save }
 
-private val IMAGE_THEMES = listOf(
-    "glass" to "毛玻璃",
-    "book" to "书页",
-    "memo" to "便签",
-    "quote" to "语录",
-    "bento" to "网格",
-    "handwritten" to "手写",
-    "frame" to "画框",
-    "code" to "代码",
-    "black-sun" to "黑日",
+private val IMAGE_THEME_IDS = listOf(
+    "glass",
+    "book",
+    "memo",
+    "quote",
+    "bento",
+    "handwritten",
+    "frame",
+    "code",
+    "black-sun",
 )
 
-private val FONT_SIZES = listOf("sm" to "小", "md" to "中", "lg" to "大")
-private val CARD_WIDTHS = listOf("compact" to "窄", "standard" to "标准", "wide" to "宽")
+private val FONT_SIZE_IDS = listOf("sm", "md", "lg")
+private val CARD_WIDTH_IDS = listOf("compact", "standard", "wide")
+
+@Composable
+private fun imageThemeLabel(id: String): String = when (id) {
+    "glass" -> tr("毛玻璃", "Glass")
+    "book" -> tr("书页", "Book")
+    "memo" -> tr("便签", "Memo")
+    "quote" -> tr("语录", "Quote")
+    "bento" -> tr("网格", "Bento")
+    "handwritten" -> tr("手写", "Handwritten")
+    "frame" -> tr("画框", "Frame")
+    "code" -> tr("代码", "Code")
+    "black-sun" -> tr("黑日", "Black Sun")
+    else -> id
+}
+
+@Composable
+private fun fontSizeLabel(id: String): String = when (id) {
+    "sm" -> tr("小", "Small")
+    "lg" -> tr("大", "Large")
+    else -> tr("中", "Medium")
+}
+
+@Composable
+private fun cardWidthLabel(id: String): String = when (id) {
+    "compact" -> tr("窄", "Compact")
+    "wide" -> tr("宽", "Wide")
+    else -> tr("标准", "Standard")
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -155,8 +193,9 @@ fun ShareAndExportSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val appLang = LocalAppLanguage.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val policy = remember(session, memo.id, memo.contentHash) {
+    val policy = remember(session, memo.id, memo.contentHash, appLang) {
         resolveShareExportUiPolicy(session, memo.id, memo.contentHash)
     }
     val api = remember(session) { container.clientOrNull(session) }
@@ -207,7 +246,11 @@ fun ShareAndExportSheet(
         onConsumeExportResult()
         when (res) {
             is ImageExportBuffer.Result.Error -> {
-                Toast.makeText(context, "长图导出失败：${res.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    context,
+                    AppI18n.t("长图导出失败：${res.message}", "Image export failed: ${res.message}"),
+                    Toast.LENGTH_LONG,
+                ).show()
             }
             is ImageExportBuffer.Result.Complete -> {
                 val file = withContext(Dispatchers.IO) {
@@ -218,7 +261,10 @@ fun ShareAndExportSheet(
                 if (res.failedImages > 0) {
                     Toast.makeText(
                         context,
-                        "有 ${res.failedImages} 张图片未能渲染进长图",
+                        AppI18n.t(
+                            "有 ${res.failedImages} 张图片未能渲染进长图",
+                            "${res.failedImages} image(s) failed to render in the exported image",
+                        ),
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
@@ -229,7 +275,7 @@ fun ShareAndExportSheet(
                         putExtra(Intent.EXTRA_STREAM, uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    context.startActivity(Intent.createChooser(intent, "分享长图"))
+                    context.startActivity(Intent.createChooser(intent, AppI18n.t("分享长图", "Share image")))
                 } else {
                     onRequestSaveImage(file, file.name, res.mimeType)
                 }
@@ -237,10 +283,10 @@ fun ShareAndExportSheet(
         }
     }
 
-    fun copyToClipboard(label: String, text: String) {
+    fun copyToClipboard(label: String, text: String, toastMessage: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(context, "已复制$label", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
     }
 
     fun patchShare(patch: JsonObject) {
@@ -259,9 +305,9 @@ fun ShareAndExportSheet(
         }
     }
 
-    fun triggerImageExport(intent: ExportImageIntent) {
+    fun triggerImageExport(intent: ExportImageIntent, fallbackTitle: String) {
         val reqId = UUID.randomUUID().toString()
-        val noteTitle = memo.title?.trim().takeUnless { it.isNullOrEmpty() } ?: "无标题笔记"
+        val noteTitle = memo.title?.trim().takeUnless { it.isNullOrEmpty() } ?: fallbackTitle
         val formattedTime = runCatching {
             val instant = Instant.parse(memo.updatedAt)
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
@@ -273,7 +319,7 @@ fun ShareAndExportSheet(
             put("requestId", reqId)
             put("format", imgFormat)
             put("title", noteTitle)
-            put("fallbackTitle", "无标题笔记")
+            put("fallbackTitle", fallbackTitle)
             put("notebook", if (imgShowNotebook) notebookName else "")
             put(
                 "tags",
@@ -315,7 +361,7 @@ fun ShareAndExportSheet(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
                 Text(
-                    text = policy.title,
+                    text = if (policy.showPublicLinkTab) tr("分享与导出", "Share & Export") else tr("导出笔记", "Export Note"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -327,7 +373,7 @@ fun ShareAndExportSheet(
                                 selected = tab == item,
                                 onClick = { tab = item },
                                 shape = SegmentedButtonDefaults.itemShape(idx, ShareTab.entries.size),
-                                label = { Text(item.label) },
+                                label = { Text(item.localizedLabel()) },
                             )
                         }
                     }
@@ -352,7 +398,10 @@ fun ShareAndExportSheet(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = "本地草稿尚未同步到服务器，同步后即可生成公开分享链接。你仍可以先切换到「长图 / 导出」导出图片或 Markdown。",
+                                    text = tr(
+                                        "本地草稿尚未同步到服务器，同步后即可生成公开分享链接。你仍可以先切换到「长图 / 导出」导出图片或 Markdown。",
+                                        "Local drafts must be synced before creating a public share link. You can still switch to \"Image / Export\" to export an image or Markdown.",
+                                    ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(16.dp),
@@ -366,7 +415,7 @@ fun ShareAndExportSheet(
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.width(10.dp))
-                                Text("正在获取分享状态…")
+                                Text(tr("正在获取分享状态…", "Loading share status…"))
                             }
                         }
                         else -> {
@@ -383,9 +432,10 @@ fun ShareAndExportSheet(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("开启公开访问链接", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                    Text(tr("开启公开访问链接", "Public link"), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                                     Text(
-                                        if (current != null) "任何人可通过下方链接访问此笔记" else "关闭状态：仅自己登录后可见",
+                                        if (current != null) tr("任何人可通过下方链接访问此笔记", "Anyone with the link below can view this note")
+                                        else tr("关闭状态：仅自己登录后可见", "Off: only visible to you when signed in"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -439,36 +489,48 @@ fun ShareAndExportSheet(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
+                                            val viewsText = tr("浏览 ${current.viewCount} 次", "${current.viewCount} views")
+                                            val expirySuffix = when {
+                                                current.expired -> tr(" · 已过期", " · Expired")
+                                                current.expiresAt != null -> {
+                                                    val rel = formatRelative(current.expiresAt, lang = appLang)
+                                                    tr(" · 有效期至 $rel", " · Expires $rel")
+                                                }
+                                                else -> ""
+                                            }
                                             Text(
-                                                text = buildString {
-                                                    append("浏览 ${current.viewCount} 次")
-                                                    if (current.expired) append(" · 已过期")
-                                                    else current.expiresAt?.let { append(" · 有效期至 ${formatRelative(it)}") }
-                                                },
+                                                text = viewsText + expirySuffix,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.weight(1f),
                                             )
                                             OutlinedButton(
-                                                onClick = { copyToClipboard("分享链接", publicUrl) },
+                                                onClick = {
+                                                    copyToClipboard(
+                                                        label = AppI18n.t("分享链接", "Share link"),
+                                                        text = publicUrl,
+                                                        toastMessage = AppI18n.t("已复制分享链接", "Share link copied"),
+                                                    )
+                                                },
                                             ) {
                                                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("复制")
+                                                Text(tr("复制", "Copy"))
                                             }
                                             Button(
                                                 onClick = {
+                                                    val noteTitle = displayTitle(memo.title, appLang)
                                                     val intent = Intent(Intent.ACTION_SEND).apply {
                                                         type = "text/plain"
-                                                        putExtra(Intent.EXTRA_SUBJECT, displayTitle(memo.title))
-                                                        putExtra(Intent.EXTRA_TEXT, "${displayTitle(memo.title)}\n$publicUrl")
+                                                        putExtra(Intent.EXTRA_SUBJECT, noteTitle)
+                                                        putExtra(Intent.EXTRA_TEXT, "$noteTitle\n$publicUrl")
                                                     }
-                                                    context.startActivity(Intent.createChooser(intent, "分享链接"))
+                                                    context.startActivity(Intent.createChooser(intent, AppI18n.t("分享链接", "Share link")))
                                                 },
                                             ) {
                                                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("分享")
+                                                Text(tr("分享", "Share"))
                                             }
                                         }
                                     }
@@ -481,20 +543,29 @@ fun ShareAndExportSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("密码访问保护", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                        Text(tr("密码访问保护", "Password protection"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                         Text(
                                             if (current.passwordProtected) {
-                                                current.password?.let { "访问密码：$it" } ?: "已设置访问密码"
+                                                current.password?.let { tr("访问密码：$it", "Password: $it") }
+                                                    ?: tr("已设置访问密码", "Password set")
                                             } else {
-                                                "关闭后无需密码即可浏览"
+                                                tr("关闭后无需密码即可浏览", "Off: anyone with the link can view without a password")
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                     current.password?.let { pwd ->
-                                        IconButton(onClick = { copyToClipboard("访问密码", pwd) }) {
-                                            Icon(Icons.Default.ContentCopy, contentDescription = "复制密码", modifier = Modifier.size(18.dp))
+                                        IconButton(
+                                            onClick = {
+                                                copyToClipboard(
+                                                    label = AppI18n.t("访问密码", "Access password"),
+                                                    text = pwd,
+                                                    toastMessage = AppI18n.t("已复制访问密码", "Password copied"),
+                                                )
+                                            },
+                                        ) {
+                                            Icon(Icons.Default.ContentCopy, contentDescription = tr("复制密码", "Copy password"), modifier = Modifier.size(18.dp))
                                         }
                                     }
                                     Switch(
@@ -513,7 +584,7 @@ fun ShareAndExportSheet(
                                     ModernTextField(
                                         value = passwordInput,
                                         onValueChange = { passwordInput = it },
-                                        label = "自定义密码（4-64位，留空可随机生成）",
+                                        label = tr("自定义密码（4-64位，留空可随机生成）", "Custom password (4-64 chars, blank for random)"),
                                         singleLine = true,
                                         enabled = !mutatingShare,
                                         modifier = Modifier.weight(1f),
@@ -532,7 +603,7 @@ fun ShareAndExportSheet(
                                     ) {
                                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text(if (passwordInput.isBlank()) "换密码" else "设密码")
+                                        Text(if (passwordInput.isBlank()) tr("换密码", "Rotate") else tr("设密码", "Set"))
                                     }
                                 }
 
@@ -547,8 +618,10 @@ fun ShareAndExportSheet(
                                     ModernTextField(
                                         value = slugInput,
                                         onValueChange = { slugInput = it },
-                                        label = "自定义短链（/share/xxx）",
-                                        supportingText = if (!slugValid) "需 3-40 位小写字母/数字/连字符，不能包含 --" else null,
+                                        label = tr("自定义短链（/share/xxx）", "Custom link (/share/xxx)"),
+                                        supportingText = if (!slugValid) {
+                                            tr("需 3-40 位小写字母/数字/连字符，不能包含 --", "3-40 lowercase letters, digits, or hyphens; cannot contain --")
+                                        } else null,
                                         isError = !slugValid,
                                         singleLine = true,
                                         enabled = !mutatingShare,
@@ -567,21 +640,25 @@ fun ShareAndExportSheet(
                                     ) {
                                         Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text(if (cleanSlug.isEmpty()) "清除" else "保存")
+                                        Text(if (cleanSlug.isEmpty()) tr("清除", "Clear") else tr("保存", "Save"))
                                     }
                                 }
 
                                 // Expiry chips
-                                Text("链接有效期", style = MaterialTheme.typography.labelLarge)
+                                Text(tr("链接有效期", "Link expiration"), style = MaterialTheme.typography.labelLarge)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     val nowUtc = OffsetDateTime.now(ZoneOffset.UTC)
                                     FilterChip(
                                         selected = current.expiresAt == null,
                                         enabled = !mutatingShare,
                                         onClick = { patchShare(buildJsonObject { put("expiresAt", JsonNull) }) },
-                                        label = { Text("永不过期") },
+                                        label = { Text(tr("永不过期", "Never expires")) },
                                     )
-                                    listOf("24 小时" to 1L, "7 天" to 7L, "30 天" to 30L).forEach { (label, days) ->
+                                    listOf(
+                                        tr("24 小时", "24 hours") to 1L,
+                                        tr("7 天", "7 days") to 7L,
+                                        tr("30 天", "30 days") to 30L,
+                                    ).forEach { (label, days) ->
                                         AssistChipCompat(
                                             enabled = !mutatingShare,
                                             label = label,
@@ -599,7 +676,7 @@ fun ShareAndExportSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text("公开页显示更新时间", modifier = Modifier.weight(1f))
+                                    Text(tr("公开页显示更新时间", "Show updated time on public page"), modifier = Modifier.weight(1f))
                                     Switch(
                                         checked = current.showUpdatedAt,
                                         enabled = !mutatingShare,
@@ -610,7 +687,7 @@ fun ShareAndExportSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text("公开页显示 EdgeEver 品牌", modifier = Modifier.weight(1f))
+                                    Text(tr("公开页显示 EdgeEver 品牌", "Show EdgeEver branding on public page"), modifier = Modifier.weight(1f))
                                     Switch(
                                         checked = current.showBranding,
                                         enabled = !mutatingShare,
@@ -622,17 +699,18 @@ fun ShareAndExportSheet(
                     }
                 } else {
                     // Long image export + Markdown export
-                    Text("长图风格", style = MaterialTheme.typography.labelLarge)
+                    val fallbackTitle = tr("无标题笔记", "Untitled Note")
+                    Text(tr("长图风格", "Card style"), style = MaterialTheme.typography.labelLarge)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        for ((id, label) in IMAGE_THEMES) {
+                        for (id in IMAGE_THEME_IDS) {
                             FilterChip(
                                 selected = imgTheme == id,
                                 enabled = !exportingImage,
                                 onClick = { imgTheme = id },
-                                label = { Text(label) },
+                                label = { Text(imageThemeLabel(id)) },
                             )
                         }
                     }
@@ -642,7 +720,7 @@ fun ShareAndExportSheet(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("格式", style = MaterialTheme.typography.labelMedium)
+                            Text(tr("格式", "Format"), style = MaterialTheme.typography.labelMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 FilterChip(
                                     selected = imgFormat == "png",
@@ -659,28 +737,28 @@ fun ShareAndExportSheet(
                             }
                         }
                         Column(Modifier.weight(1f)) {
-                            Text("字号", style = MaterialTheme.typography.labelMedium)
+                            Text(tr("字号", "Font size"), style = MaterialTheme.typography.labelMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for ((id, label) in FONT_SIZES) {
+                                for (id in FONT_SIZE_IDS) {
                                     FilterChip(
                                         selected = imgFontSize == id,
                                         enabled = !exportingImage,
                                         onClick = { imgFontSize = id },
-                                        label = { Text(label) },
+                                        label = { Text(fontSizeLabel(id)) },
                                     )
                                 }
                             }
                         }
                     }
 
-                    Text("卡片宽度", style = MaterialTheme.typography.labelMedium)
+                    Text(tr("卡片宽度", "Card width"), style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for ((id, label) in CARD_WIDTHS) {
+                        for (id in CARD_WIDTH_IDS) {
                             FilterChip(
                                 selected = imgWidth == id,
                                 enabled = !exportingImage,
                                 onClick = { imgWidth = id },
-                                label = { Text(label) },
+                                label = { Text(cardWidthLabel(id)) },
                             )
                         }
                     }
@@ -689,16 +767,19 @@ fun ShareAndExportSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        FilterChip(selected = imgShowTitle, onClick = { imgShowTitle = !imgShowTitle }, label = { Text("显示标题") })
-                        FilterChip(selected = imgShowNotebook, onClick = { imgShowNotebook = !imgShowNotebook }, label = { Text("显示笔记本") })
-                        FilterChip(selected = imgShowTags, onClick = { imgShowTags = !imgShowTags }, label = { Text("显示标签") })
-                        FilterChip(selected = imgShowUpdatedAt, onClick = { imgShowUpdatedAt = !imgShowUpdatedAt }, label = { Text("显示日期") })
-                        FilterChip(selected = imgShowBranding, onClick = { imgShowBranding = !imgShowBranding }, label = { Text("水印署名") })
+                        FilterChip(selected = imgShowTitle, onClick = { imgShowTitle = !imgShowTitle }, label = { Text(tr("显示标题", "Title")) })
+                        FilterChip(selected = imgShowNotebook, onClick = { imgShowNotebook = !imgShowNotebook }, label = { Text(tr("显示笔记本", "Notebook")) })
+                        FilterChip(selected = imgShowTags, onClick = { imgShowTags = !imgShowTags }, label = { Text(tr("显示标签", "Tags")) })
+                        FilterChip(selected = imgShowUpdatedAt, onClick = { imgShowUpdatedAt = !imgShowUpdatedAt }, label = { Text(tr("显示日期", "Date")) })
+                        FilterChip(selected = imgShowBranding, onClick = { imgShowBranding = !imgShowBranding }, label = { Text(tr("水印署名", "Branding")) })
                     }
 
                     if (!canExportLongImage) {
                         Text(
-                            text = "提示：请先退出编辑模式，在阅读视图下即可生成并导出排版长图。",
+                            text = tr(
+                                "提示：请先退出编辑模式，在阅读视图下即可生成并导出排版长图。",
+                                "Tip: Exit edit mode to generate and export a formatted image from reading view.",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -707,7 +788,7 @@ fun ShareAndExportSheet(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             enabled = canExportLongImage && !exportingImage,
-                            onClick = { triggerImageExport(ExportImageIntent.Share) },
+                            onClick = { triggerImageExport(ExportImageIntent.Share, fallbackTitle) },
                             modifier = Modifier.weight(1f),
                         ) {
                             if (exportingImage && pendingImageIntent == ExportImageIntent.Share) {
@@ -716,20 +797,20 @@ fun ShareAndExportSheet(
                                 Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                             Spacer(Modifier.width(6.dp))
-                            Text("生成长图并分享")
+                            Text(tr("生成长图并分享", "Export & Share Image"))
                         }
                         OutlinedButton(
                             enabled = canExportLongImage && !exportingImage,
-                            onClick = { triggerImageExport(ExportImageIntent.Save) },
+                            onClick = { triggerImageExport(ExportImageIntent.Save, fallbackTitle) },
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("保存图片")
+                            Text(tr("保存图片", "Save image"))
                         }
                     }
 
                     HorizontalDivider()
-                    Text("Markdown 导出", style = MaterialTheme.typography.labelLarge)
+                    Text(tr("Markdown 导出", "Markdown Export"), style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = {
@@ -740,16 +821,16 @@ fun ShareAndExportSheet(
                                 }
                                 val intent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, displayTitle(memo.title))
+                                    putExtra(Intent.EXTRA_SUBJECT, displayTitle(memo.title, appLang))
                                     putExtra(Intent.EXTRA_TEXT, text)
                                 }
-                                context.startActivity(Intent.createChooser(intent, "分享 Markdown"))
+                                context.startActivity(Intent.createChooser(intent, AppI18n.t("分享 Markdown", "Share Markdown")))
                             },
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("分享文本")
+                            Text(tr("分享文本", "Share text"))
                         }
                         OutlinedButton(
                             onClick = {
@@ -767,7 +848,7 @@ fun ShareAndExportSheet(
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("保存 .md 文件")
+                            Text(tr("保存 .md 文件", "Save .md file"))
                         }
                     }
                 }

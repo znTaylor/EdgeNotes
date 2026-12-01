@@ -12,6 +12,7 @@ import com.nullptr.evernotes.data.db.OutboxEntity.Companion.KIND_CREATE
 import com.nullptr.evernotes.data.db.OutboxEntity.Companion.STATUS_CONFLICT
 import com.nullptr.evernotes.data.db.OutboxEntity.Companion.STATUS_ERROR
 import com.nullptr.evernotes.editor.ResourceCache
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonElement
 import java.io.IOException
@@ -196,7 +197,7 @@ class OutboxFlusher(
             val uploadedNow = LinkedHashMap<String, String>()
             for (localId in localIds) {
                 val row = pendingResources.get(scope, localId)
-                    ?: throw IOException("待上传的本地附件已丢失（$localId）")
+                    ?: throw IOException(AppI18n.t("待上传的本地附件已丢失（$localId）", "Pending local attachment is missing ($localId)"))
                 val existingRemote = row.remoteUrl?.takeIf { it.isNotBlank() }
                 if (existingRemote != null) {
                     uploadedNow[row.placeholderUrl] = existingRemote
@@ -204,8 +205,13 @@ class OutboxFlusher(
                 }
                 val file = pendingResources.fileFor(row)
                 if (!file.isFile || file.length() <= 0L) {
-                    pendingResources.markFailed(scope, row, "本地附件文件已丢失", retry = false)
-                    throw IOException("待上传的本地附件文件已丢失：${row.filename}")
+                    pendingResources.markFailed(scope, row, AppI18n.t("本地附件文件已丢失", "Local attachment file is missing"), retry = false)
+                    throw IOException(
+                        AppI18n.t(
+                            "待上传的本地附件文件已丢失：${row.filename}",
+                            "Pending local attachment file is missing: ${row.filename}",
+                        ),
+                    )
                 }
                 pendingResources.markUploading(scope, row.id)
                 try {

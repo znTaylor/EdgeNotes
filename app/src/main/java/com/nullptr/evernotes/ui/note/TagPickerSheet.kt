@@ -49,6 +49,8 @@ import com.nullptr.evernotes.data.MemoTags
 import com.nullptr.evernotes.data.api.AiTagSuggestion
 import com.nullptr.evernotes.data.api.TagSummary
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.ModernTextField
 import kotlinx.coroutines.launch
 
@@ -98,7 +100,10 @@ fun TagPickerSheet(
                     .padding(horizontal = 20.dp, vertical = 4.dp),
             ) {
                 Text(
-                    "编辑标签 (${selected.size}/${MemoTags.MAX_TAGS_PER_MEMO})",
+                    tr(
+                        "编辑标签 (${selected.size}/${MemoTags.MAX_TAGS_PER_MEMO})",
+                        "Edit Tags (${selected.size}/${MemoTags.MAX_TAGS_PER_MEMO})",
+                    ),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -113,7 +118,7 @@ fun TagPickerSheet(
                                 runCatching { onSuggestTags() }
                                     .onSuccess { list ->
                                         suggestions = list
-                                        if (list.isEmpty()) suggestError = "暂无新的标签建议"
+                                        if (list.isEmpty()) suggestError = AppI18n.t("暂无新的标签建议", "No new tag suggestions")
                                     }
                                     .onFailure { suggestError = describe(it) }
                                 suggesting = false
@@ -126,7 +131,7 @@ fun TagPickerSheet(
                                 Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                         },
-                        label = { Text("AI 推荐") },
+                        label = { Text(tr("AI 推荐", "AI Suggest")) },
                     )
                     Spacer(Modifier.width(4.dp))
                 }
@@ -136,7 +141,7 @@ fun TagPickerSheet(
                     onConfirm(finalTags)
                     onDismiss()
                 }) {
-                    Text("保存")
+                    Text(tr("保存", "Save"))
                 }
             }
 
@@ -173,8 +178,8 @@ fun TagPickerSheet(
                             },
                             label = {
                                 Text(
-                                    if (suggestion.existing) "#${suggestion.name} · 已有"
-                                    else "#${suggestion.name} · 新标签",
+                                    if (suggestion.existing) tr("#${suggestion.name} · 已有", "#${suggestion.name} · Existing")
+                                    else tr("#${suggestion.name} · 新标签", "#${suggestion.name} · New"),
                                 )
                             },
                         )
@@ -200,7 +205,7 @@ fun TagPickerSheet(
                             trailingIcon = {
                                 Icon(
                                     Icons.Default.Close,
-                                    contentDescription = "移除 $tag",
+                                    contentDescription = tr("移除 $tag", "Remove $tag"),
                                     modifier = Modifier.size(16.dp),
                                 )
                             },
@@ -225,7 +230,7 @@ fun TagPickerSheet(
                             input = next
                         }
                     },
-                    placeholder = "输入新标签，或筛选已有标签",
+                    placeholder = tr("输入新标签，或筛选已有标签", "Add a tag or filter existing tags"),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { addFromInput() }),
@@ -236,7 +241,7 @@ fun TagPickerSheet(
                     enabled = input.trim().trimStart('#').isNotEmpty() && selected.size < MemoTags.MAX_TAGS_PER_MEMO,
                     onClick = { addFromInput() },
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "添加标签")
+                    Icon(Icons.Default.Add, contentDescription = tr("添加标签", "Add tag"))
                 }
             }
 

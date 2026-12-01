@@ -36,6 +36,7 @@ import com.nullptr.evernotes.editor.PreparedUploadFile
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
 import com.nullptr.evernotes.editor.SelectionMarkdownReplacer
+import com.nullptr.evernotes.i18n.AppI18n
 import com.nullptr.evernotes.ui.common.displayTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -60,10 +61,17 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
 
 /** Presentation and editing surface inside [NoteScreen]. */
-enum class NoteViewMode(val label: String) {
-    RichText("富文本"),
-    Outliner("大纲"),
-    MindMap("导图"),
+enum class NoteViewMode {
+    RichText,
+    Outliner,
+    MindMap,
+    ;
+
+    fun localizedLabel(): String = when (this) {
+        RichText -> AppI18n.t("富文本", "Rich Text")
+        Outliner -> AppI18n.t("大纲", "Outliner")
+        MindMap -> AppI18n.t("导图", "Mind Map")
+    }
 }
 
 /** What the editor WebView should show. [seq] changes whenever the content must be re-pushed. */
@@ -147,21 +155,21 @@ private data class AiUndoSnapshot(
 )
 
 internal fun resolveImageProgressLabel(isLocal: Boolean, isOnline: Boolean, suffix: String): String = when {
-    isLocal -> "正在保存图片$suffix…"
-    isOnline -> "正在上传图片$suffix…"
-    else -> "正在保存离线图片$suffix…"
+    isLocal -> AppI18n.t("正在保存图片$suffix…", "Saving image$suffix…")
+    isOnline -> AppI18n.t("正在上传图片$suffix…", "Uploading image$suffix…")
+    else -> AppI18n.t("正在保存离线图片$suffix…", "Staging offline image$suffix…")
 }
 
 internal fun resolveAttachmentProgressLabel(isLocal: Boolean, isOnline: Boolean, filename: String): String = when {
-    isLocal -> "正在保存 $filename…"
-    isOnline -> "正在上传 $filename…"
-    else -> "正在暂存 $filename…"
+    isLocal -> AppI18n.t("正在保存 $filename…", "Saving $filename…")
+    isOnline -> AppI18n.t("正在上传 $filename…", "Uploading $filename…")
+    else -> AppI18n.t("正在暂存 $filename…", "Staging $filename…")
 }
 
 internal fun resolveVoiceProgressLabel(isLocal: Boolean, isOnline: Boolean, filename: String): String = when {
-    isLocal -> "正在保存录音 $filename…"
-    isOnline -> "正在上传录音 $filename…"
-    else -> "正在暂存录音 $filename…"
+    isLocal -> AppI18n.t("正在保存录音 $filename…", "Saving recording $filename…")
+    isOnline -> AppI18n.t("正在上传录音 $filename…", "Uploading recording $filename…")
+    else -> AppI18n.t("正在暂存录音 $filename…", "Staging recording $filename…")
 }
 
 internal fun shouldRequestSyncOnNoteMutation(scope: String?, session: Session?): Boolean =
@@ -285,8 +293,10 @@ class NoteViewModel(
         memo = row
         missing = false
         readOnlyReason = when {
-            row.isDeleted -> "这条笔记在回收站中"
-            else -> EditorContentSource.blocksRichTextEdit(row.contentMarkdown)?.let { "${it}请在网页端编辑" }
+            row.isDeleted -> AppI18n.t("这条笔记在回收站中", "This note is in Trash")
+            else -> EditorContentSource.blocksRichTextEdit(row.contentMarkdown)?.let {
+                AppI18n.t("${it}请在网页端编辑", "$it can only be edited on the web")
+            }
         }
         if (row.isDeleted && editing) {
             editing = false
@@ -605,7 +615,7 @@ class NoteViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _messages.emit("保存失败：${describe(e)}")
+            _messages.emit(AppI18n.t("保存失败：${describe(e)}", "Save failed: ${describe(e)}"))
             false
         }
     }
@@ -618,10 +628,10 @@ class NoteViewModel(
                     if (updated != null) {
                         if (updated.id != memoId.value) memoId.value = updated.id
                         memo = updated
-                        _messages.emit(if (updated.isPinned) "已置顶" else "已取消置顶")
+                        _messages.emit(if (updated.isPinned) AppI18n.t("已置顶", "Pinned") else AppI18n.t("已取消置顶", "Unpinned"))
                     }
                 }
-                .onFailure { _messages.emit("操作失败：${describe(it)}") }
+                .onFailure { _messages.emit(AppI18n.t("操作失败：${describe(it)}", "Action failed: ${describe(it)}")) }
         }
     }
 
@@ -658,10 +668,10 @@ class NoteViewModel(
                 .onSuccess { updated ->
                     if (updated != null) {
                         memo = updated
-                        _messages.emit("已移动到目标笔记本")
+                        _messages.emit(AppI18n.t("已移动到目标笔记本", "Moved to notebook"))
                     }
                 }
-                .onFailure { _messages.emit("移动失败：${describe(it)}") }
+                .onFailure { _messages.emit(AppI18n.t("移动失败：${describe(it)}", "Move failed: ${describe(it)}")) }
         }
     }
 
@@ -673,10 +683,10 @@ class NoteViewModel(
                 .onSuccess { updated ->
                     if (updated != null) {
                         memo = updated
-                        _messages.emit("标签已更新")
+                        _messages.emit(AppI18n.t("标签已更新", "Tags updated"))
                     }
                 }
-                .onFailure { _messages.emit("更新标签失败：${describe(it)}") }
+                .onFailure { _messages.emit(AppI18n.t("更新标签失败：${describe(it)}", "Failed to update tags: ${describe(it)}")) }
         }
     }
 
@@ -686,9 +696,9 @@ class NoteViewModel(
             runCatching { repo.restoreMemo(session, memoId.value) }
                 .onSuccess { restored ->
                     onMemoLoaded(restored)
-                    _messages.emit("已从回收站恢复")
+                    _messages.emit(AppI18n.t("已从回收站恢复", "Restored from Trash"))
                 }
-                .onFailure { _messages.emit("恢复失败：${describe(it)}") }
+                .onFailure { _messages.emit(AppI18n.t("恢复失败：${describe(it)}", "Restore failed: ${describe(it)}")) }
         }
     }
 
@@ -698,14 +708,14 @@ class NoteViewModel(
             saveJob?.cancel()
             runCatching { repo.permanentDeleteMemo(session, memoId.value) }
                 .onSuccess { onDone() }
-                .onFailure { _messages.emit("彻底删除失败：${describe(it)}") }
+                .onFailure { _messages.emit(AppI18n.t("彻底删除失败：${describe(it)}", "Permanent delete failed: ${describe(it)}")) }
         }
     }
 
     fun onRevisionRestored(restored: MemoDetail) {
         editing = false
         applyExternalDocMutation(restored)
-        _messages.tryEmit("已恢复到版本 ${restored.revision}")
+        _messages.tryEmit(AppI18n.t("已恢复到版本 ${restored.revision}", "Restored to version ${restored.revision}"))
     }
 
     fun saveAsTemplate(name: String, description: String?, takeSnapshot: suspend () -> Pair<String, String>?) {
@@ -714,8 +724,8 @@ class NoteViewModel(
         viewModelScope.launch {
             savePendingIfNeeded(takeSnapshot)
             runCatching { repo.createTemplateFromMemo(session, memoId.value, name, description) }
-                .onSuccess { _messages.emit("已保存为模板「${it.name}」") }
-                .onFailure { _messages.emit("保存模板失败：${describe(it)}") }
+                .onSuccess { _messages.emit(AppI18n.t("已保存为模板「${it.name}」", "Saved as template \"${it.name}\"")) }
+                .onFailure { _messages.emit(AppI18n.t("保存模板失败：${describe(it)}", "Failed to save template: ${describe(it)}")) }
         }
     }
 
@@ -740,7 +750,7 @@ class NoteViewModel(
             try {
                 for ((index, uri) in uris.withIndex()) {
                     val suffix = if (uris.size > 1) " (${index + 1}/${uris.size})" else ""
-                    uploadProgress = UploadProgress("正在处理图片$suffix…")
+                    uploadProgress = UploadProgress(AppI18n.t("正在处理图片$suffix…", "Processing image$suffix…"))
                     val prepared = ImageCompressor.prepareImageFromUri(
                         context = appContext,
                         uri = uri,
@@ -759,7 +769,7 @@ class NoteViewModel(
                     ) { uploaded, total ->
                         if (total > 0L) {
                             uploadProgress = UploadProgress(
-                                label = "正在上传图片$suffix…",
+                                label = AppI18n.t("正在上传图片$suffix…", "Uploading image$suffix…"),
                                 fraction = (uploaded.toFloat() / total.toFloat()).coerceIn(0f, 1f),
                             )
                         }
@@ -771,7 +781,7 @@ class NoteViewModel(
                     if (ok) {
                         insertedUrls += inserted.url
                     } else if (firstError == null) {
-                        firstError = "编辑器未能插入图片"
+                        firstError = AppI18n.t("编辑器未能插入图片", "Editor failed to insert image")
                     }
                 }
 
@@ -789,8 +799,13 @@ class NoteViewModel(
             }
 
             when {
-                firstError != null -> _messages.emit("插入图片失败：$firstError")
-                !isLocal && stagedCount > 0 -> _messages.emit("当前离线，已暂存 $stagedCount 张图片到本机，联网后自动上传")
+                firstError != null -> _messages.emit(AppI18n.t("插入图片失败：$firstError", "Failed to insert image: $firstError"))
+                !isLocal && stagedCount > 0 -> _messages.emit(
+                    AppI18n.t(
+                        "当前离线，已暂存 $stagedCount 张图片到本机，联网后自动上传",
+                        "Offline: staged $stagedCount image(s) locally; will upload when online",
+                    ),
+                )
             }
         }
     }
@@ -807,7 +822,7 @@ class NoteViewModel(
             var stagedOffline = false
             val isLocal = session.isLocal
             try {
-                uploadProgress = UploadProgress("正在读取文件…")
+                uploadProgress = UploadProgress(AppI18n.t("正在读取文件…", "Reading file…"))
                 val prepared = ImageCompressor.prepareAttachmentFromUri(
                     context = appContext,
                     uri = uri,
@@ -826,7 +841,7 @@ class NoteViewModel(
                 ) { uploaded, total ->
                     if (total > 0L) {
                         uploadProgress = UploadProgress(
-                            label = "正在上传 ${prepared.filename}…",
+                            label = AppI18n.t("正在上传 ${prepared.filename}…", "Uploading ${prepared.filename}…"),
                             fraction = (uploaded.toFloat() / total.toFloat()).coerceIn(0f, 1f),
                         )
                     }
@@ -863,13 +878,13 @@ class NoteViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _messages.emit("插入附件失败：${describe(e)}")
+                _messages.emit(AppI18n.t("插入附件失败：${describe(e)}", "Failed to attach file: ${describe(e)}"))
                 return@launch
             } finally {
                 uploadProgress = null
             }
             if (!isLocal && stagedOffline) {
-                _messages.emit("当前离线，附件已暂存本机，联网后自动上传")
+                _messages.emit(AppI18n.t("当前离线，附件已暂存本机，联网后自动上传", "Offline: attachment staged locally; will upload when online"))
             }
         }
     }
@@ -879,7 +894,7 @@ class NoteViewModel(
         newFilename: String,
         takeSnapshot: suspend () -> Pair<String, String>?,
     ) {
-        val session = currentSession ?: error("登录已失效")
+        val session = currentSession ?: error(AppI18n.t("登录已失效", "Session expired"))
         savePendingIfNeeded(takeSnapshot)
         val snap = if (editing && viewMode == NoteViewMode.RichText) takeSnapshot() else null
         val updated = repo.renameResource(session, memoId.value, target, newFilename, snap) ?: return
@@ -890,7 +905,7 @@ class NoteViewModel(
         target: ResourceTarget,
         takeSnapshot: suspend () -> Pair<String, String>?,
     ) {
-        val session = currentSession ?: error("登录已失效")
+        val session = currentSession ?: error(AppI18n.t("登录已失效", "Session expired"))
         savePendingIfNeeded(takeSnapshot)
         val snap = if (editing && viewMode == NoteViewMode.RichText) takeSnapshot() else null
         val updated = repo.deleteResource(session, memoId.value, target, snap) ?: return
@@ -953,7 +968,7 @@ class NoteViewModel(
         } else {
             applyFallbackMarkdownMutation(nextMarkdown, null)
         }
-        _notices.emit(NoteNotice(noticeMessage, actionLabel = "撤销", action = NoticeAction.UndoAi))
+        _notices.emit(NoteNotice(noticeMessage, actionLabel = AppI18n.t("撤销", "Undo"), action = NoticeAction.UndoAi))
     }
 
     fun showMessage(message: String) {
@@ -1030,9 +1045,15 @@ class NoteViewModel(
                         if (applied) {
                             lastAiUndo = AiUndoSnapshot(prevMd, prevJson, AiUndoKind.OutlinerSelection)
                             onOutlinerMutated()
-                            _notices.emit(NoteNotice("已应用到选中内容", actionLabel = "撤销", action = NoticeAction.UndoAi))
+                            _notices.emit(
+                                NoteNotice(
+                                    AppI18n.t("已应用到选中内容", "Applied to selection"),
+                                    actionLabel = AppI18n.t("撤销", "Undo"),
+                                    action = NoticeAction.UndoAi,
+                                ),
+                            )
                         } else {
-                            _messages.emit("选区已失效，请重新选中后再试。")
+                            _messages.emit(AppI18n.t("选区已失效，请重新选中后再试。", "Selection expired. Please select again and retry."))
                         }
                     }
                     PartialApplyRoute.RichEditorPartial -> {
@@ -1047,9 +1068,15 @@ class NoteViewModel(
                             refreshWordCountNow(nextMd)
                             lastAiUndo = AiUndoSnapshot(prevMd, prevJson, AiUndoKind.RichTextSelection)
                             save(postSnap)
-                            _notices.emit(NoteNotice("已应用到选中内容", actionLabel = "撤销", action = NoticeAction.UndoAi))
+                            _notices.emit(
+                                NoteNotice(
+                                    AppI18n.t("已应用到选中内容", "Applied to selection"),
+                                    actionLabel = AppI18n.t("撤销", "Undo"),
+                                    action = NoticeAction.UndoAi,
+                                ),
+                            )
                         } else {
-                            _messages.emit("选区已失效，请重新选中后再试。")
+                            _messages.emit(AppI18n.t("选区已失效，请重新选中后再试。", "Selection expired. Please select again and retry."))
                         }
                     }
                     PartialApplyRoute.RichViewerPartial -> {
@@ -1075,23 +1102,37 @@ class NoteViewModel(
                                 memo = memo?.copy(contentMarkdown = postSnap.first, contentJson = parsedJson)
                             }
                             repo.saveLocal(s, memoId.value, title, postSnap.first, postSnap.second)
-                            _notices.emit(NoteNotice("已应用到选中内容", actionLabel = "撤销", action = NoticeAction.UndoAi))
+                            _notices.emit(
+                                NoteNotice(
+                                    AppI18n.t("已应用到选中内容", "Applied to selection"),
+                                    actionLabel = AppI18n.t("撤销", "Undo"),
+                                    action = NoticeAction.UndoAi,
+                                ),
+                            )
                         } else {
-                            _messages.emit("选区已失效，请重新选中后再试。")
+                            _messages.emit(AppI18n.t("选区已失效，请重新选中后再试。", "Selection expired. Please select again and retry."))
                         }
                     }
                     PartialApplyRoute.UniqueMarkdownFallback -> {
                         if (fallbackMarkdown != null) {
-                            commitFullDocMutation(s, prevMd, prevJson, fallbackMarkdown, "已应用到选中内容")
+                            commitFullDocMutation(s, prevMd, prevJson, fallbackMarkdown, AppI18n.t("已应用到选中内容", "Applied to selection"))
                         } else {
-                            _messages.emit("选区包含复杂格式或正文存在多处相同内容，请进入编辑态或扩大选区后再试。")
+                            _messages.emit(
+                                AppI18n.t(
+                                    "选区包含复杂格式或正文存在多处相同内容，请进入编辑态或扩大选区后再试。",
+                                    "Selection contains complex formatting or appears multiple times. Enter edit mode or expand your selection.",
+                                ),
+                            )
                         }
                     }
                     PartialApplyRoute.AbortSelectionInvalid -> {
                         val msg = if (viewMode == NoteViewMode.RichText && richSelection != null && richSelection.from < 0) {
-                            "选区包含复杂格式或正文存在多处相同内容，请进入编辑态或扩大选区后再试。"
+                            AppI18n.t(
+                                "选区包含复杂格式或正文存在多处相同内容，请进入编辑态或扩大选区后再试。",
+                                "Selection contains complex formatting or appears multiple times. Enter edit mode or expand your selection.",
+                            )
                         } else {
-                            "选区已失效，请重新选中后再试。"
+                            AppI18n.t("选区已失效，请重新选中后再试。", "Selection expired. Please select again and retry.")
                         }
                         _messages.emit(msg)
                     }
@@ -1106,7 +1147,11 @@ class NoteViewModel(
                 }
                 AiApplyMode.Replace -> cleanDraft
             }
-            val msg = if (mode == AiApplyMode.Replace) "已替换笔记正文" else "已追加到笔记末尾"
+            val msg = if (mode == AiApplyMode.Replace) {
+                AppI18n.t("已替换笔记正文", "Replaced note content")
+            } else {
+                AppI18n.t("已追加到笔记末尾", "Appended to note")
+            }
             commitFullDocMutation(s, prevMd, prevJson, nextMarkdown, msg)
         }
     }
@@ -1130,7 +1175,7 @@ class NoteViewModel(
                             bodyDirty = true
                             refreshWordCountNow(postSnap.first)
                             save(postSnap)
-                            _messages.emit("已撤销 AI 修改")
+                            _messages.emit(AppI18n.t("已撤销 AI 修改", "Reverted AI edit"))
                             return@launch
                         }
                     }
@@ -1141,7 +1186,7 @@ class NoteViewModel(
                         if (!editing) {
                             save(null)
                         }
-                        _messages.emit("已撤销 AI 修改")
+                        _messages.emit(AppI18n.t("已撤销 AI 修改", "Reverted AI edit"))
                         return@launch
                     }
                 }
@@ -1154,14 +1199,14 @@ class NoteViewModel(
             } else {
                 applyFallbackMarkdownMutation(undo.markdown, undo.json)
             }
-            _messages.emit("已撤销 AI 修改")
+            _messages.emit(AppI18n.t("已撤销 AI 修改", "Reverted AI edit"))
         }
     }
 
     fun saveAiDraftAsNewNote(draftMarkdown: String, actionLabel: String) {
         val s = scope ?: return
         val targetNotebookId = memo?.notebookId ?: notebooks.value.firstOrNull()?.id ?: return
-        val cleanLabel = actionLabel.substringBefore('：').take(20)
+        val cleanLabel = actionLabel.substringBefore('：').substringBefore(':').take(20)
         val newTitle = "${displayTitle(memo?.title)} · $cleanLabel".take(160)
         viewModelScope.launch {
             runCatching {
@@ -1175,14 +1220,14 @@ class NoteViewModel(
             }.onSuccess { created ->
                 _notices.emit(
                     NoteNotice(
-                        message = "已存为新笔记",
-                        actionLabel = "打开",
+                        message = AppI18n.t("已存为新笔记", "Saved as new note"),
+                        actionLabel = AppI18n.t("打开", "Open"),
                         action = NoticeAction.OpenCreatedNote,
                         targetMemoId = created.id,
                     ),
                 )
             }.onFailure {
-                _messages.emit("创建新笔记失败：${describe(it)}")
+                _messages.emit(AppI18n.t("创建新笔记失败：${describe(it)}", "Failed to create note: ${describe(it)}"))
             }
         }
     }
@@ -1195,7 +1240,7 @@ class NoteViewModel(
     }
 
     suspend fun suggestAiTags(takeSnapshot: suspend () -> Pair<String, String>?): List<AiTagSuggestion> {
-        val session = currentSession ?: error("请先登录")
+        val session = currentSession ?: error(AppI18n.t("请先登录", "Please sign in first"))
         if (!LocalWorkspaceRules.capabilitiesFor(session).aiTagSuggestions) return emptyList()
         val body = currentMarkdownForAi(takeSnapshot)
         return container.ai.suggestTags(
@@ -1204,7 +1249,7 @@ class NoteViewModel(
                 title = if (editing) title else memo?.title.orEmpty(),
                 contentMarkdown = body,
                 currentTags = memo?.tags.orEmpty(),
-                locale = "zh-CN",
+                locale = AppI18n.apiLocale,
             ),
         )
     }
@@ -1228,7 +1273,7 @@ class NoteViewModel(
         }
         if (audioFile != null && uploadProgress != null) {
             audioFile.delete()
-            _messages.tryEmit("正在处理其他附件，请稍候…")
+            _messages.tryEmit(AppI18n.t("正在处理其他附件，请稍候…", "Processing another attachment, please wait…"))
             return
         }
         val appContext = context.applicationContext
@@ -1271,7 +1316,7 @@ class NoteViewModel(
                     ) { uploaded, total ->
                         if (total > 0L) {
                             uploadProgress = UploadProgress(
-                                label = "正在上传录音 ${prepared.filename}…",
+                                label = AppI18n.t("正在上传录音 ${prepared.filename}…", "Uploading recording ${prepared.filename}…"),
                                 fraction = (uploaded.toFloat() / total.toFloat()).coerceIn(0f, 1f),
                             )
                         }
@@ -1303,18 +1348,18 @@ class NoteViewModel(
                     applyFallbackMarkdownMutation(nextMd, nextJson)
                 }
                 val noticeMsg = when {
-                    stagedOffline -> "语音内容已插入，录音已暂存本机"
-                    cleanTranscript.isNotEmpty() -> "已插入语音转写内容"
-                    else -> "已插入录音附件"
+                    stagedOffline -> AppI18n.t("语音内容已插入，录音已暂存本机", "Voice note inserted; audio staged locally")
+                    cleanTranscript.isNotEmpty() -> AppI18n.t("已插入语音转写内容", "Voice transcript inserted")
+                    else -> AppI18n.t("已插入录音附件", "Audio recording attached")
                 }
-                _notices.emit(NoteNotice(noticeMsg, actionLabel = "撤销", action = NoticeAction.UndoAi))
+                _notices.emit(NoteNotice(noticeMsg, actionLabel = AppI18n.t("撤销", "Undo"), action = NoticeAction.UndoAi))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 withContext(Dispatchers.IO) {
                     if (audioFile?.exists() == true) audioFile.delete()
                 }
-                _messages.emit("插入语音笔记失败：${describe(e)}")
+                _messages.emit(AppI18n.t("插入语音笔记失败：${describe(e)}", "Failed to insert voice note: ${describe(e)}"))
             } finally {
                 uploadProgress = null
             }
@@ -1331,12 +1376,12 @@ class NoteViewModel(
         val s = session.scope
         val targetNotebookId = memo?.notebookId ?: notebooks.value.firstOrNull()?.id ?: run {
             audioFile?.delete()
-            _messages.tryEmit("未找到可用笔记本")
+            _messages.tryEmit(AppI18n.t("未找到可用笔记本", "No notebook available"))
             return
         }
         val appContext = context.applicationContext
         val firstLine = cleanTranscript.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-        val newTitle = if (firstLine.isNotEmpty()) firstLine.take(36) else "语音速记"
+        val newTitle = if (firstLine.isNotEmpty()) firstLine.take(36) else AppI18n.t("语音速记", "Voice Note")
         viewModelScope.launch {
             try {
                 val created = repo.createLocalMemo(
@@ -1372,8 +1417,8 @@ class NoteViewModel(
                 }
                 _notices.emit(
                     NoteNotice(
-                        message = "已保存为新笔记",
-                        actionLabel = "打开",
+                        message = AppI18n.t("已保存为新笔记", "Saved as new note"),
+                        actionLabel = AppI18n.t("打开", "Open"),
                         action = NoticeAction.OpenCreatedNote,
                         targetMemoId = finalId,
                     ),
@@ -1384,7 +1429,7 @@ class NoteViewModel(
                 withContext(Dispatchers.IO) {
                     if (audioFile?.exists() == true) audioFile.delete()
                 }
-                _messages.emit("创建语音笔记失败：${describe(e)}")
+                _messages.emit(AppI18n.t("创建语音笔记失败：${describe(e)}", "Failed to create voice note: ${describe(e)}"))
             }
         }
     }
@@ -1395,8 +1440,10 @@ class NoteViewModel(
         mimeType: String,
         takeSnapshot: suspend () -> Pair<String, String>?,
     ) {
-        val session = currentSession ?: error("请先登录")
-        if (!LocalWorkspaceRules.capabilitiesFor(session).voiceTranscription) error("本地模式不支持语音转写")
+        val session = currentSession ?: error(AppI18n.t("请先登录", "Please sign in first"))
+        if (!LocalWorkspaceRules.capabilitiesFor(session).voiceTranscription) {
+            error(AppI18n.t("本地模式不支持语音转写", "Voice transcription is not available in local mode"))
+        }
         if (readOnlyReason != null) error(readOnlyReason!!)
         val result = if (PendingResourceStore.isLocalResourceId(target.resourceId) || memoId.value.startsWith("local:")) {
             container.speech.transcribeAudioFile(
@@ -1413,17 +1460,21 @@ class NoteViewModel(
                 mimeType = mimeType,
             )
         }
-        val heading = "### 语音转写 (${target.filename})\n\n${result.text.trim()}"
+        val heading = "### ${AppI18n.t("语音转写", "Voice Transcript")} (${target.filename})\n\n${result.text.trim()}"
         saveJob?.cancel()
-        val row = memo ?: repo.resolveMemo(session.scope, memoId.value) ?: error("笔记不存在")
+        val row = memo ?: repo.resolveMemo(session.scope, memoId.value) ?: error(AppI18n.t("笔记不存在", "Note not found"))
         val (prevMd, prevJson) = effectiveMarkdownForMutation(row, takeSnapshot)
         val base = prevMd.trimEnd()
         val nextMd = if (base.isEmpty()) heading else "$base\n\n$heading"
         lastAiUndo = AiUndoSnapshot(prevMd, prevJson, AiUndoKind.FullDoc)
         repo.saveLocal(session.scope, memoId.value, title, nextMd, contentJson = null)
         repo.resolveMemo(session.scope, memoId.value)?.let(::applyExternalDocMutation)
-        val label = if (result.usedRelay) "已通过中继完成转写并追加到末尾" else "已完成语音转写并追加到末尾"
-        _notices.emit(NoteNotice(label, actionLabel = "撤销", action = NoticeAction.UndoAi))
+        val label = if (result.usedRelay) {
+            AppI18n.t("已通过中继完成转写并追加到末尾", "Transcribed via relay and appended to note")
+        } else {
+            AppI18n.t("已完成语音转写并追加到末尾", "Transcribed and appended to note")
+        }
+        _notices.emit(NoteNotice(label, actionLabel = AppI18n.t("撤销", "Undo"), action = NoticeAction.UndoAi))
     }
 
     /** Leaves edit mode after saving the editor's final state. */
@@ -1488,7 +1539,7 @@ class NoteViewModel(
             saveJob?.cancel()
             runCatching { repo.deleteMemo(session, memoId.value) }
                 .onSuccess { onDone() }
-                .onFailure { _messages.emit("删除失败：${describe(it)}") }
+                .onFailure { _messages.emit(AppI18n.t("删除失败：${describe(it)}", "Delete failed: ${describe(it)}")) }
         }
     }
 

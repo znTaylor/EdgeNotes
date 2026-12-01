@@ -55,14 +55,17 @@ import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.createPayload
 import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.data.sync.updatePayload
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.note.AiDiffPreview
 import com.nullptr.evernotes.ui.note.AiMarkdownPreview
 import kotlinx.coroutines.launch
 
-private enum class ConflictViewTab(val label: String) {
-    Diff("差异对比"),
-    Local("本地版本"),
-    Server("云端版本"),
+private enum class ConflictViewTab {
+    Diff,
+    Local,
+    Server,
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,6 +78,7 @@ fun ConflictResolutionDialog(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val lang = LocalAppLanguage.current
     val localData = remember(item.id, item.version) {
         if (item.kind == OutboxEntity.KIND_CREATE) {
             val p = item.createPayload()
@@ -123,9 +127,9 @@ fun ConflictResolutionDialog(
                 TopAppBar(
                     title = {
                         Column {
-                            Text("解决同步冲突", maxLines = 1)
+                            Text(tr("解决同步冲突", "Resolve Sync Conflict"), maxLines = 1)
                             Text(
-                                text = displayTitle(localData.first),
+                                text = displayTitle(localData.first, lang),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -135,10 +139,10 @@ fun ConflictResolutionDialog(
                     },
                     actions = {
                         IconButton(enabled = !loading && !resolving, onClick = { reloadNonce += 1 }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "刷新")
+                            Icon(Icons.Default.Refresh, contentDescription = tr("刷新", "Refresh"))
                         }
                         IconButton(enabled = !resolving, onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭")
+                            Icon(Icons.Default.Close, contentDescription = tr("关闭", "Close"))
                         }
                     },
                 )
@@ -157,14 +161,18 @@ fun ConflictResolutionDialog(
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "云端版本已于本机离线修改后发生更新",
+                            text = tr("云端版本已于本机离线修改后发生更新", "The cloud note was updated after your offline edits"),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
                         val remote = serverMemo
                         if (remote != null) {
+                            val formattedTime = formatRelative(remote.updatedAt, lang = lang)
                             Text(
-                                text = "云端修订 ${remote.revision}（${formatRelative(remote.updatedAt)}） vs 本地待上传修改",
+                                text = tr(
+                                    "云端修订 ${remote.revision}（$formattedTime） vs 本地待上传修改",
+                                    "Cloud rev ${remote.revision} ($formattedTime) vs local pending edits",
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -183,7 +191,15 @@ fun ConflictResolutionDialog(
                             selected = viewTab == tab,
                             onClick = { viewTab = tab },
                             shape = SegmentedButtonDefaults.itemShape(idx, ConflictViewTab.entries.size),
-                            label = { Text(tab.label) },
+                            label = {
+                                Text(
+                                    when (tab) {
+                                        ConflictViewTab.Diff -> tr("差异对比", "Diff")
+                                        ConflictViewTab.Local -> tr("本地版本", "Local")
+                                        ConflictViewTab.Server -> tr("云端版本", "Cloud")
+                                    },
+                                )
+                            },
                         )
                     }
                 }
@@ -203,9 +219,9 @@ fun ConflictResolutionDialog(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.align(Alignment.Center),
                             ) {
-                                Text("无法加载云端版本", fontWeight = FontWeight.SemiBold)
+                                Text(tr("无法加载云端版本", "Couldn't load cloud version"), fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.height(6.dp))
-                                TextButton(onClick = { reloadNonce += 1 }) { Text("重试") }
+                                TextButton(onClick = { reloadNonce += 1 }) { Text(tr("重试", "Retry")) }
                             }
                         }
                         else -> {
@@ -216,8 +232,13 @@ fun ConflictResolutionDialog(
                                     .verticalScroll(rememberScrollState()),
                             ) {
                                 if (localData.first != remote.title.orEmpty()) {
+                                    val remoteTitle = displayTitle(remote.title, lang)
+                                    val localTitle = displayTitle(localData.first, lang)
                                     Text(
-                                        text = "标题变更：「${displayTitle(remote.title)}」→「${displayTitle(localData.first)}」",
+                                        text = tr(
+                                            "标题变更：「$remoteTitle」→「$localTitle」",
+                                            "Title changed: \"$remoteTitle\" → \"$localTitle\"",
+                                        ),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(bottom = 8.dp),
@@ -244,30 +265,30 @@ fun ConflictResolutionDialog(
                 ) {
                     OutlinedButton(
                         enabled = !resolving && serverMemo != null,
-                        onClick = { resolve("已采用云端版本") { repo.resolveConflictUseServer(session, item) } },
+                        onClick = { resolve(AppI18n.t("已采用云端版本", "Applied cloud version")) { repo.resolveConflictUseServer(session, item) } },
                         modifier = Modifier.weight(1f),
-                    ) { Text("采用云端") }
+                    ) { Text(tr("采用云端", "Use Cloud")) }
 
                     OutlinedButton(
                         enabled = !resolving && serverMemo != null,
                         onClick = {
-                            resolve("已保存冲突副本并恢复原笔记") {
+                            resolve(AppI18n.t("已保存冲突副本并恢复原笔记", "Saved conflict copy and restored original note")) {
                                 repo.resolveConflictSaveLocalAsCopy(session, item)
                             }
                         },
                         modifier = Modifier.weight(1f),
-                    ) { Text("另存副本") }
+                    ) { Text(tr("另存副本", "Save Copy")) }
 
                     Button(
                         enabled = !resolving && serverMemo != null,
-                        onClick = { resolve("已以本地版本为准提交同步") { repo.resolveConflictKeepLocal(session, item) } },
+                        onClick = { resolve(AppI18n.t("已以本地版本为准提交同步", "Kept local version for sync")) { repo.resolveConflictKeepLocal(session, item) } },
                         modifier = Modifier.weight(1f),
                     ) {
                         if (resolving) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(4.dp))
                         }
-                        Text("保留本地")
+                        Text(tr("保留本地", "Keep Local"))
                     }
                 }
             }

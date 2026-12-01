@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import androidx.core.content.IntentCompat
 import com.nullptr.evernotes.editor.ImageCompressor
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -190,7 +191,7 @@ object ShareIntentParser {
 
     private fun copyUriBounded(context: Context, uri: Uri, dest: File, maxBytes: Long): Long {
         val input = context.contentResolver.openInputStream(uri)
-            ?: throw IOException("无法读取分享的图片")
+            ?: throw IOException(AppI18n.t("无法读取分享的图片", "Unable to read the shared image"))
         val buffer = ByteArray(BUFFER_BYTES)
         var total = 0L
         input.use { stream ->
@@ -200,7 +201,7 @@ object ShareIntentParser {
                     if (read < 0) break
                     total += read
                     if (total > maxBytes) {
-                        throw IOException("分享的图片超过 100 MiB 上限")
+                        throw IOException(AppI18n.t("分享的图片超过 100 MiB 上限", "Shared image exceeds the 100 MiB limit"))
                     }
                     out.write(buffer, 0, read)
                 }

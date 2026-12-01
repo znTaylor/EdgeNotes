@@ -1,6 +1,7 @@
 package com.nullptr.evernotes.editor
 
 import com.nullptr.evernotes.data.api.EdgeJson
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -99,7 +100,7 @@ object ResourceDocumentCodec {
                     add(
                         buildJsonObject {
                             put("type", "text")
-                            put("text", "附件：$cleanName")
+                            put("text", AppI18n.t("附件：$cleanName", "Attachment: $cleanName"))
                             put(
                                 "marks",
                                 buildJsonArray {
@@ -147,7 +148,8 @@ object ResourceDocumentCodec {
     fun appendAttachmentToMarkdown(markdown: String, url: String, filename: String): String {
         val cleanName = sanitizeFilename(filename).ifEmpty { "attachment" }
         val escaped = escapeMarkdownLabel(cleanName)
-        val line = "[附件：$escaped]($url)"
+        val label = AppI18n.t("附件：$escaped", "Attachment: $escaped")
+        val line = "[$label]($url)"
         return if (markdown.isBlank()) line else "${markdown.trimEnd()}\n\n$line"
     }
 
@@ -274,10 +276,11 @@ object ResourceDocumentCodec {
                     val marks = el["marks"] as? JsonArray
                     if (marks != null && marks.any { isMatchingLinkMark(it, target) }) {
                         val oldText = el["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val prefix = if (oldText.trimStart().startsWith("Attachment:", ignoreCase = true)) {
-                            "Attachment: "
-                        } else {
-                            "附件："
+                        val matchedPrefix = ATTACHMENT_PREFIX_REGEX.find(oldText)?.value
+                        val prefix = when {
+                            matchedPrefix?.trimStart()?.startsWith("Attachment:", ignoreCase = true) == true -> "Attachment: "
+                            matchedPrefix != null -> matchedPrefix.trimStart()
+                            else -> AppI18n.t("附件：", "Attachment: ")
                         }
                         val nextMarks = JsonArray(
                             marks.map { mark ->
@@ -313,7 +316,7 @@ object ResourceDocumentCodec {
                         val nextAttrs = buildJsonObject {
                             attrs?.forEach { (k, v) -> put(k, v) }
                             put("filename", newName)
-                            put("label", "附件：$newName")
+                            put("label", AppI18n.t("附件：$newName", "Attachment: $newName"))
                         }
                         return buildJsonObject {
                             el.forEach { (k, v) -> put(k, if (k == "attrs") nextAttrs else v) }
@@ -407,10 +410,11 @@ object ResourceDocumentCodec {
                 "![$escapedName](${match.groupValues[1]})"
             } else {
                 val oldLabel = match.groupValues[1]
-                val prefix = if (oldLabel.trimStart().startsWith("Attachment:", ignoreCase = true)) {
-                    "Attachment: "
-                } else {
-                    "附件："
+                val matchedPrefix = ATTACHMENT_PREFIX_REGEX.find(oldLabel)?.value
+                val prefix = when {
+                    matchedPrefix?.trimStart()?.startsWith("Attachment:", ignoreCase = true) == true -> "Attachment: "
+                    matchedPrefix != null -> matchedPrefix.trimStart()
+                    else -> AppI18n.t("附件：", "Attachment: ")
                 }
                 "[$prefix$escapedName](${match.groupValues[2]})"
             }

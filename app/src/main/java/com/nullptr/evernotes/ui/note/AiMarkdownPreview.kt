@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.nullptr.evernotes.data.ai.DiffKind
 import com.nullptr.evernotes.data.ai.LineDiffRow
 import com.nullptr.evernotes.data.ai.computeLineDiff
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
 
 private sealed class MdBlock {
@@ -285,16 +286,24 @@ fun AiDiffPreview(
         ) {
             if (diff.addedCount == 0 && diff.removedCount == 0) {
                 DiffCountPill(
-                    text = "内容无行级差异",
+                    text = tr("内容无行级差异", "No line-level differences"),
                     bg = MaterialTheme.colorScheme.surfaceContainerHighest,
                     fg = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 if (diff.addedCount > 0) {
-                    DiffCountPill(text = "+${diff.addedCount} 行新增", bg = addedBg, fg = addedText)
+                    DiffCountPill(
+                        text = tr("+${diff.addedCount} 行新增", "+${diff.addedCount} added"),
+                        bg = addedBg,
+                        fg = addedText,
+                    )
                 }
                 if (diff.removedCount > 0) {
-                    DiffCountPill(text = "-${diff.removedCount} 行删除", bg = removedBg, fg = removedText)
+                    DiffCountPill(
+                        text = tr("-${diff.removedCount} 行删除", "-${diff.removedCount} removed"),
+                        bg = removedBg,
+                        fg = removedText,
+                    )
                 }
             }
         }
@@ -330,7 +339,10 @@ fun AiDiffPreview(
                                     }
                                 } else {
                                     Text(
-                                        text = "⋯ 展开未修改的 ${chunk.rows.size} 行 ⋯",
+                                        text = tr(
+                                            "⋯ 展开未修改的 ${chunk.rows.size} 行 ⋯",
+                                            "⋯ Show ${chunk.rows.size} unchanged lines ⋯",
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier

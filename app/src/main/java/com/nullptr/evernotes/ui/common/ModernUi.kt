@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nullptr.evernotes.i18n.tr
 
 /**
  * Modern iOS-inspired soft-filled text field with external caption label,
@@ -355,7 +356,7 @@ fun ModernSearchField(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
-                                    contentDescription = "清空",
+                                    contentDescription = tr("清空", "Clear"),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(13.dp),
                                 )
@@ -457,7 +458,7 @@ fun ModernComposerBar(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Default.Stop,
-                            contentDescription = "停止",
+                            contentDescription = tr("停止", "Stop"),
                             tint = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.size(18.dp),
                         )
@@ -475,7 +476,7 @@ fun ModernComposerBar(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Default.ArrowUpward,
-                            contentDescription = "发送",
+                            contentDescription = tr("发送", "Send"),
                             tint = if (canSend) MaterialTheme.colorScheme.onPrimary
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                             modifier = Modifier.size(18.dp),

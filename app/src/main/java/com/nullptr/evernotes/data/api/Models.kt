@@ -1,5 +1,6 @@
 package com.nullptr.evernotes.data.api
 
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -333,7 +334,7 @@ data class CreateTemplateBody(
 @Serializable
 data class TemplateUseBody(
     val notebookId: String,
-    val locale: String? = "zh-CN",
+    val locale: String? = AppI18n.apiLocale,
 )
 
 // Phase 4: AI Assistant
@@ -414,7 +415,7 @@ data class AiContinuationRequest(
 data class AiGenerateBody(
     val action: String,
     val promptId: String? = null,
-    val locale: String? = "zh-CN",
+    val locale: String? = AppI18n.apiLocale,
     val title: String = "",
     val contentMarkdown: String,
     val stream: Boolean = true,
@@ -484,7 +485,7 @@ data class AiTagSuggestionsBody(
     val title: String = "",
     val contentMarkdown: String,
     val currentTags: List<String> = emptyList(),
-    val locale: String? = "zh-CN",
+    val locale: String? = AppI18n.apiLocale,
 ) {
     fun sanitized(): AiTagSuggestionsBody = copy(
         title = title.trim().take(160),
@@ -639,7 +640,7 @@ data class CompanionTurnInput(
     val useMemory: Boolean = true,
     val allowNotes: Boolean = true,
     val allowWrites: Boolean = true,
-    val locale: String = "zh-CN",
+    val locale: String = AppI18n.apiLocale,
     val focus: CompanionTurnFocus? = null,
 )
 

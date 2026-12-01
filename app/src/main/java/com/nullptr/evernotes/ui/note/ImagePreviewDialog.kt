@@ -67,6 +67,8 @@ import com.nullptr.evernotes.BuildConfig
 import com.nullptr.evernotes.editor.ImageCompressor
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
 import com.nullptr.evernotes.editor.ResourceTarget
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,7 +107,7 @@ fun ImagePreviewDialog(
         loaded = null
         val session = container.sessions.session.value
         if (session == null) {
-            error = "登录已失效"
+            error = AppI18n.t("登录已失效", "Session expired")
             loading = false
             return@LaunchedEffect
         }
@@ -137,7 +139,7 @@ fun ImagePreviewDialog(
             loaded = it
             loading = false
         }.onFailure {
-            error = it.message ?: "无法加载图片"
+            error = it.message ?: AppI18n.t("无法加载图片", "Unable to load image")
             loading = false
         }
     }
@@ -184,9 +186,13 @@ fun ImagePreviewDialog(
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                context.startActivity(Intent.createChooser(intent, "分享图片"))
+                context.startActivity(Intent.createChooser(intent, AppI18n.t("分享图片", "Share image")))
             }.onFailure {
-                Toast.makeText(context, "分享失败：${it.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    AppI18n.t("分享失败：${it.message}", "Share failed: ${it.message}"),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
     }
@@ -210,9 +216,13 @@ fun ImagePreviewDialog(
                     mimeType = mime,
                 )
             }.onSuccess {
-                Toast.makeText(context, "已保存到相册", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, AppI18n.t("已保存到相册", "Saved to gallery"), Toast.LENGTH_SHORT).show()
             }.onFailure {
-                Toast.makeText(context, "保存失败：${it.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    AppI18n.t("保存失败：${it.message}", "Save failed: ${it.message}"),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
     }
@@ -240,7 +250,7 @@ fun ImagePreviewDialog(
                     val raster = loaded as LoadedImage.Raster
                     Image(
                         bitmap = raster.bitmap.asImageBitmap(),
-                        contentDescription = alt.ifBlank { "图片" },
+                        contentDescription = alt.ifBlank { tr("图片", "Image") },
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
@@ -325,10 +335,10 @@ fun ImagePreviewDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color.White)
+                        Icon(Icons.Default.Close, contentDescription = tr("关闭", "Close"), tint = Color.White)
                     }
                     Text(
-                        text = alt.ifBlank { target?.filename ?: "图片预览" },
+                        text = alt.ifBlank { target?.filename ?: tr("图片预览", "Image preview") },
                         color = Color.White,
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
@@ -337,15 +347,15 @@ fun ImagePreviewDialog(
                     )
                     if (loaded != null) {
                         IconButton(onClick = ::shareCurrent) {
-                            Icon(Icons.Default.Share, contentDescription = "分享", tint = Color.White)
+                            Icon(Icons.Default.Share, contentDescription = tr("分享", "Share"), tint = Color.White)
                         }
                         IconButton(onClick = ::saveToGallery) {
-                            Icon(Icons.Default.Download, contentDescription = "保存到相册", tint = Color.White)
+                            Icon(Icons.Default.Download, contentDescription = tr("保存到相册", "Save to gallery"), tint = Color.White)
                         }
                     }
                     if (target != null) {
                         IconButton(onClick = { onOpenActions(target) }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "更多操作", tint = Color.White)
+                            Icon(Icons.Default.MoreVert, contentDescription = tr("更多操作", "More actions"), tint = Color.White)
                         }
                     }
                 }
@@ -372,11 +382,11 @@ suspend fun saveImageToGallery(
     }
     val resolver = context.contentResolver
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        ?: error("无法创建相册条目")
+        ?: error(AppI18n.t("无法创建相册条目", "Failed to create gallery entry"))
     try {
         resolver.openOutputStream(uri)?.use { out ->
             sourceFile.inputStream().use { input -> input.copyTo(out) }
-        } ?: error("无法写入相册")
+        } ?: error(AppI18n.t("无法写入相册", "Failed to write to gallery"))
         values.clear()
         values.put(MediaStore.Images.Media.IS_PENDING, 0)
         resolver.update(uri, values, null, null)

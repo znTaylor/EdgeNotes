@@ -101,6 +101,9 @@ import com.nullptr.evernotes.data.NotebookNode
 import com.nullptr.evernotes.data.api.Notebook
 import com.nullptr.evernotes.data.api.isInbox
 import com.nullptr.evernotes.data.db.MemoListRow
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.ModernSearchField
 import com.nullptr.evernotes.ui.common.ModernTextField
 import com.nullptr.evernotes.ui.common.NotebookPickerSheet
@@ -112,19 +115,58 @@ import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
 import kotlinx.coroutines.launch
 
 internal fun resolveHomeDrawerSubtitle(isLocal: Boolean, baseUrl: String?): String =
-    if (isLocal) "仅保存在本机" else baseUrl.orEmpty().removePrefix("https://")
+    if (isLocal) {
+        AppI18n.t("仅保存在本机", "Stored on this device only")
+    } else {
+        baseUrl.orEmpty().removePrefix("https://")
+    }
 
 internal fun resolveEmptyTrashMessage(isLocal: Boolean): String =
-    if (isLocal) "将永久删除回收站中的全部笔记，此操作不可恢复。"
-    else "将永久删除回收站中的全部笔记，此操作不可恢复（需联网）。"
+    if (isLocal) {
+        AppI18n.t(
+            "将永久删除回收站中的全部笔记，此操作不可恢复。",
+            "All notes in Trash will be permanently deleted. This cannot be undone.",
+        )
+    } else {
+        AppI18n.t(
+            "将永久删除回收站中的全部笔记，此操作不可恢复（需联网）。",
+            "All notes in Trash will be permanently deleted. This cannot be undone (requires internet).",
+        )
+    }
 
 internal fun resolveBatchPermanentDeleteMessage(isLocal: Boolean, count: Int): String =
-    if (isLocal) "将永久删除选中的 ${count} 条笔记，此操作无法恢复。"
-    else "将永久删除选中的 ${count} 条笔记，此操作无法恢复（需联网）。"
+    if (isLocal) {
+        AppI18n.t(
+            "将永久删除选中的 ${count} 条笔记，此操作无法恢复。",
+            if (count == 1) {
+                "The selected note will be permanently deleted. This cannot be undone."
+            } else {
+                "The $count selected notes will be permanently deleted. This cannot be undone."
+            },
+        )
+    } else {
+        AppI18n.t(
+            "将永久删除选中的 ${count} 条笔记，此操作无法恢复（需联网）。",
+            if (count == 1) {
+                "The selected note will be permanently deleted. This cannot be undone (requires internet)."
+            } else {
+                "The $count selected notes will be permanently deleted. This cannot be undone (requires internet)."
+            },
+        )
+    }
 
 internal fun resolveSinglePermanentDeleteMessage(isLocal: Boolean): String =
-    if (isLocal) "彻底删除后无法恢复，确定删除吗？"
-    else "彻底删除后无法恢复（需联网），确定删除吗？"
+    if (isLocal) {
+        AppI18n.t(
+            "彻底删除后无法恢复，确定删除吗？",
+            "Permanently deleting this note cannot be undone. Delete anyway?",
+        )
+    } else {
+        AppI18n.t(
+            "彻底删除后无法恢复（需联网），确定删除吗？",
+            "Permanently deleting this note cannot be undone (requires internet). Delete anyway?",
+        )
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -152,6 +194,7 @@ fun HomeScreen(
     val sync by vm.syncState.collectAsState()
     val user by vm.user.collectAsState()
     val baseUrl by vm.baseUrl.collectAsState()
+    val lang = LocalAppLanguage.current
 
     var searching by remember { mutableStateOf(false) }
     var newNotebookParentId by remember { mutableStateOf<String?>(null) }
@@ -191,9 +234,11 @@ fun HomeScreen(
 
     val inTrash = section is HomeSection.Trash
     val title = when (val s = section) {
-        HomeSection.Trash -> "回收站"
-        is HomeSection.Notebook -> notebooks.firstOrNull { it.id == s.id }?.name ?: "全部笔记"
-        HomeSection.All -> if (selectedTag != null) "#$selectedTag" else "全部笔记"
+        HomeSection.Trash -> tr("回收站", "Trash")
+        is HomeSection.Notebook -> notebooks.firstOrNull { it.id == s.id }?.let {
+            LocalWorkspaceRules.displayNotebookName(it, lang)
+        } ?: tr("全部笔记", "All Notes")
+        HomeSection.All -> if (selectedTag != null) "#$selectedTag" else tr("全部笔记", "All Notes")
     }
 
     ModalNavigationDrawer(
@@ -201,7 +246,11 @@ fun HomeScreen(
         drawerContent = {
             ModalDrawerSheet {
                 NotebookDrawer(
-                    userName = user?.displayName ?: user?.username.orEmpty(),
+                    userName = if (isLocal) {
+                        tr("本地笔记", "Local Notes")
+                    } else {
+                        user?.displayName ?: user?.username.orEmpty()
+                    },
                     subtitle = resolveHomeDrawerSubtitle(isLocal, baseUrl),
                     showCompanion = caps.aiCompanion,
                     showTemplates = caps.cloudTemplates,
@@ -260,17 +309,20 @@ fun HomeScreen(
                         TopAppBar(
                             navigationIcon = {
                                 IconButton(onClick = ::exitSelection) {
-                                    Icon(Icons.Default.Close, contentDescription = "退出多选")
+                                    Icon(Icons.Default.Close, contentDescription = tr("退出多选", "Exit selection"))
                                 }
                             },
-                            title = { Text("已选 ${selectedIds.size} 项") },
+                            title = { Text(tr("已选 ${selectedIds.size} 项", "${selectedIds.size} selected")) },
                             actions = {
                                 val allVisibleIds = remember(memos) { memos.map { it.id }.toSet() }
                                 val allSelected = allVisibleIds.isNotEmpty() && selectedIds.containsAll(allVisibleIds)
                                 IconButton(onClick = {
                                     selectedIds = if (allSelected) emptySet() else allVisibleIds
                                 }) {
-                                    Icon(Icons.Default.SelectAll, contentDescription = if (allSelected) "取消全选" else "全选")
+                                    Icon(
+                                        Icons.Default.SelectAll,
+                                        contentDescription = if (allSelected) tr("取消全选", "Deselect all") else tr("全选", "Select all"),
+                                    )
                                 }
                             },
                         )
@@ -281,7 +333,7 @@ fun HomeScreen(
                             ),
                             navigationIcon = {
                                 IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                    Icon(Icons.Default.Menu, contentDescription = "打开菜单")
+                                    Icon(Icons.Default.Menu, contentDescription = tr("打开菜单", "Open menu"))
                                 }
                             },
                             title = {
@@ -289,7 +341,11 @@ fun HomeScreen(
                                     ModernSearchField(
                                         value = query,
                                         onValueChange = { vm.query.value = it },
-                                        placeholder = if (inTrash) "在回收站中搜索…" else "搜索标题、正文、标签…",
+                                        placeholder = if (inTrash) {
+                                            tr("在回收站中搜索…", "Search Trash…")
+                                        } else {
+                                            tr("搜索标题、正文、标签…", "Search title, content, tags…")
+                                        },
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 } else {
@@ -306,13 +362,13 @@ fun HomeScreen(
                                 if (!inTrash && !searching) {
                                     if (caps.aiCompanion) {
                                         IconButton(onClick = onOpenCompanion) {
-                                            Icon(Icons.Default.AutoAwesome, contentDescription = "AI 伴侣")
+                                            Icon(Icons.Default.AutoAwesome, contentDescription = tr("AI 伴侣", "AI Companion"))
                                         }
                                     }
                                     IconButton(onClick = { showTagFilterSheet = true }) {
                                         Icon(
                                             Icons.Default.Tag,
-                                            contentDescription = "按标签筛选",
+                                            contentDescription = tr("按标签筛选", "Filter by tag"),
                                             tint = if (selectedTag != null) {
                                                 MaterialTheme.colorScheme.primary
                                             } else {
@@ -322,20 +378,23 @@ fun HomeScreen(
                                     }
                                     if (caps.cloudTemplates) {
                                         IconButton(onClick = { showTemplatePicker = true }) {
-                                            Icon(Icons.Default.GridView, contentDescription = "从模板新建")
+                                            Icon(Icons.Default.GridView, contentDescription = tr("从模板新建", "New from template"))
                                         }
                                     }
                                 }
                                 if (inTrash && !searching && memos.isNotEmpty()) {
                                     IconButton(onClick = { confirmEmptyTrash = true }) {
-                                        Icon(Icons.Default.DeleteSweep, contentDescription = "清空回收站")
+                                        Icon(Icons.Default.DeleteSweep, contentDescription = tr("清空回收站", "Empty Trash"))
                                     }
                                 }
                                 IconButton(onClick = {
                                     if (searching) vm.query.value = ""
                                     searching = !searching
                                 }) {
-                                    Icon(if (searching) Icons.Default.Close else Icons.Default.Search, contentDescription = "搜索")
+                                    Icon(
+                                        if (searching) Icons.Default.Close else Icons.Default.Search,
+                                        contentDescription = if (searching) tr("关闭搜索", "Close search") else tr("搜索", "Search"),
+                                    )
                                 }
                             },
                         )
@@ -352,12 +411,19 @@ fun HomeScreen(
                                 onClick = { vm.selectTag(null) },
                                 label = { Text("#$selectedTag") },
                                 trailingIcon = {
-                                    Icon(Icons.Default.Close, contentDescription = "清除标签筛选", modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = tr("清除标签筛选", "Clear tag filter"),
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                 },
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "${memos.size} 条匹配",
+                                tr(
+                                    "${memos.size} 条匹配",
+                                    if (memos.size == 1) "1 match" else "${memos.size} matches",
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -382,7 +448,7 @@ fun HomeScreen(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "新建笔记")
+                        Icon(Icons.Default.Add, contentDescription = tr("新建笔记", "New note"))
                     }
                 }
             },
@@ -401,7 +467,7 @@ fun HomeScreen(
                             ) {
                                 Icon(Icons.Default.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("恢复")
+                                Text(tr("恢复", "Restore"))
                             }
                             TextButton(
                                 enabled = hasSelection,
@@ -415,7 +481,7 @@ fun HomeScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("彻底删除", color = MaterialTheme.colorScheme.error)
+                                Text(tr("彻底删除", "Delete Forever"), color = MaterialTheme.colorScheme.error)
                             }
                         } else {
                             TextButton(
@@ -425,7 +491,7 @@ fun HomeScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("移动")
+                                Text(tr("移动", "Move"))
                             }
                             TextButton(
                                 enabled = hasSelection,
@@ -434,7 +500,7 @@ fun HomeScreen(
                             ) {
                                 Icon(Icons.Default.Label, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("加标签")
+                                Text(tr("加标签", "Add Tag"))
                             }
                             TextButton(
                                 enabled = hasSelection,
@@ -448,7 +514,7 @@ fun HomeScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("删除", color = MaterialTheme.colorScheme.error)
+                                Text(tr("删除", "Delete"), color = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
@@ -461,10 +527,10 @@ fun HomeScreen(
                     val syncRunning = caps.sync && sync.running
                     EmptyState(
                         text = when {
-                            query.isNotBlank() || selectedTag != null -> "没有匹配的笔记"
-                            inTrash -> "回收站是空的"
-                            syncRunning -> "正在同步…"
-                            else -> "这里还没有笔记，点右下角新建一条"
+                            query.isNotBlank() || selectedTag != null -> tr("没有匹配的笔记", "No matching notes")
+                            inTrash -> tr("回收站是空的", "Trash is empty")
+                            syncRunning -> tr("正在同步…", "Syncing…")
+                            else -> tr("这里还没有笔记，点右下角新建一条", "No notes here yet. Tap + to create one.")
                         },
                         showTemplateAction = caps.cloudTemplates && !inTrash && query.isBlank() && selectedTag == null && notebooks.isNotEmpty() && !syncRunning,
                         onNewFromTemplate = { showTemplatePicker = true },
@@ -497,7 +563,13 @@ fun HomeScreen(
                             MemoRow(
                                 memo = memo,
                                 isLocal = isLocal,
-                                notebookName = if (showNbName) notebooks.firstOrNull { it.id == memo.notebookId }?.name else null,
+                                notebookName = if (showNbName) {
+                                    notebooks.firstOrNull { it.id == memo.notebookId }?.let {
+                                        LocalWorkspaceRules.displayNotebookName(it, lang)
+                                    }
+                                } else {
+                                    null
+                                },
                                 inTrash = inTrash,
                                 selectionMode = selectionMode,
                                 isSelected = memo.id in selectedIds,
@@ -540,15 +612,22 @@ fun HomeScreen(
 
     if (showCreateNotebookDialog) {
         var name by remember { mutableStateOf("") }
-        val parentName = newNotebookParentId?.let { pid -> notebooks.firstOrNull { it.id == pid }?.name }
+        val parentName = newNotebookParentId?.let { pid ->
+            notebooks.firstOrNull { it.id == pid }?.let { LocalWorkspaceRules.displayNotebookName(it, lang) }
+        }
         AlertDialog(
             onDismissRequest = { showCreateNotebookDialog = false },
-            title = { Text(if (parentName != null) "新建子笔记本" else "新建笔记本") },
+            title = {
+                Text(
+                    if (parentName != null) tr("新建子笔记本", "New Sub-notebook")
+                    else tr("新建笔记本", "New Notebook"),
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (parentName != null) {
                         Text(
-                            "上级笔记本：$parentName",
+                            tr("上级笔记本：$parentName", "Parent notebook: $parentName"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -557,8 +636,8 @@ fun HomeScreen(
                         value = name,
                         onValueChange = { name = it },
                         singleLine = true,
-                        label = "名称",
-                        placeholder = "输入笔记本名称",
+                        label = tr("名称", "Name"),
+                        placeholder = tr("输入笔记本名称", "Enter notebook name"),
                     )
                 }
             },
@@ -568,9 +647,11 @@ fun HomeScreen(
                     showCreateNotebookDialog = false
                     vm.createNotebook(name, parentId)
                     scope.launch { drawerState.close() }
-                }) { Text("创建") }
+                }) { Text(tr("创建", "Create")) }
             },
-            dismissButton = { TextButton(onClick = { showCreateNotebookDialog = false }) { Text("取消") } },
+            dismissButton = {
+                TextButton(onClick = { showCreateNotebookDialog = false }) { Text(tr("取消", "Cancel")) }
+            },
         )
     }
 
@@ -578,14 +659,14 @@ fun HomeScreen(
         var name by remember(target.id) { mutableStateOf(target.name) }
         AlertDialog(
             onDismissRequest = { renameNotebookTarget = null },
-            title = { Text("重命名笔记本") },
+            title = { Text(tr("重命名笔记本", "Rename Notebook")) },
             text = {
                 ModernTextField(
                     value = name,
                     onValueChange = { name = it },
                     singleLine = true,
-                    label = "名称",
-                    placeholder = "输入笔记本名称",
+                    label = tr("名称", "Name"),
+                    placeholder = tr("输入笔记本名称", "Enter notebook name"),
                 )
             },
             confirmButton = {
@@ -593,39 +674,53 @@ fun HomeScreen(
                     val next = name.trim()
                     renameNotebookTarget = null
                     vm.renameNotebook(target.id, next)
-                }) { Text("保存") }
+                }) { Text(tr("保存", "Save")) }
             },
-            dismissButton = { TextButton(onClick = { renameNotebookTarget = null }) { Text("取消") } },
+            dismissButton = {
+                TextButton(onClick = { renameNotebookTarget = null }) { Text(tr("取消", "Cancel")) }
+            },
         )
     }
 
     deleteNotebookTarget?.let { target ->
+        val targetName = LocalWorkspaceRules.displayNotebookName(target, lang)
         AlertDialog(
             onDismissRequest = { deleteNotebookTarget = null },
-            title = { Text("删除笔记本「${target.name}」？") },
-            text = { Text("该笔记本及其子笔记本中的所有笔记会一起移入回收站，可在回收站中恢复。") },
+            title = { Text(tr("删除笔记本「$targetName」？", "Delete notebook \"$targetName\"?")) },
+            text = {
+                Text(
+                    tr(
+                        "该笔记本及其子笔记本中的所有笔记会一起移入回收站，可在回收站中恢复。",
+                        "All notes in this notebook and its sub-notebooks will be moved to Trash, where they can be restored.",
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     deleteNotebookTarget = null
                     vm.deleteNotebook(target.id)
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                }) { Text(tr("删除", "Delete"), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { deleteNotebookTarget = null }) { Text("取消") } },
+            dismissButton = {
+                TextButton(onClick = { deleteNotebookTarget = null }) { Text(tr("取消", "Cancel")) }
+            },
         )
     }
 
     if (confirmEmptyTrash) {
         AlertDialog(
             onDismissRequest = { confirmEmptyTrash = false },
-            title = { Text("清空回收站？") },
+            title = { Text(tr("清空回收站？", "Empty Trash?")) },
             text = { Text(resolveEmptyTrashMessage(isLocal)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmEmptyTrash = false
                     vm.emptyTrash()
-                }) { Text("清空", color = MaterialTheme.colorScheme.error) }
+                }) { Text(tr("清空", "Empty"), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirmEmptyTrash = false }) { Text("取消") } },
+            dismissButton = {
+                TextButton(onClick = { confirmEmptyTrash = false }) { Text(tr("取消", "Cancel")) }
+            },
         )
     }
 
@@ -653,7 +748,7 @@ fun HomeScreen(
 
     moveMemoTarget?.let { targetMemo ->
         NotebookPickerSheet(
-            title = "移动到笔记本",
+            title = tr("移动到笔记本", "Move to Notebook"),
             notebooks = notebooks,
             selectedNotebookId = targetMemo.notebookId,
             onSelect = { nb ->
@@ -665,7 +760,7 @@ fun HomeScreen(
 
     if (showBatchMovePicker) {
         NotebookPickerSheet(
-            title = "批量移动到笔记本 (${selectedIds.size})",
+            title = tr("批量移动到笔记本 (${selectedIds.size})", "Move to Notebook (${selectedIds.size})"),
             notebooks = notebooks,
             selectedNotebookId = selectedNotebookId,
             onSelect = { nb ->
@@ -696,30 +791,45 @@ fun HomeScreen(
     if (confirmBatchDelete) {
         AlertDialog(
             onDismissRequest = { confirmBatchDelete = false },
-            title = { Text("移到回收站？") },
-            text = { Text("确定将选中的 ${selectedIds.size} 条笔记移到回收站吗？") },
+            title = { Text(tr("移到回收站？", "Move to Trash?")) },
+            text = {
+                Text(
+                    tr(
+                        "确定将选中的 ${selectedIds.size} 条笔记移到回收站吗？",
+                        if (selectedIds.size == 1) {
+                            "Move the selected note to Trash?"
+                        } else {
+                            "Move the ${selectedIds.size} selected notes to Trash?"
+                        },
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmBatchDelete = false
                     vm.batchDeleteNotes(selectedIds.toList()) { exitSelection() }
-                }) { Text("删除") }
+                }) { Text(tr("删除", "Delete")) }
             },
-            dismissButton = { TextButton(onClick = { confirmBatchDelete = false }) { Text("取消") } },
+            dismissButton = {
+                TextButton(onClick = { confirmBatchDelete = false }) { Text(tr("取消", "Cancel")) }
+            },
         )
     }
 
     if (confirmBatchPermDelete) {
         AlertDialog(
             onDismissRequest = { confirmBatchPermDelete = false },
-            title = { Text("彻底删除选中笔记？") },
+            title = { Text(tr("彻底删除选中笔记？", "Permanently delete selected notes?")) },
             text = { Text(resolveBatchPermanentDeleteMessage(isLocal, selectedIds.size)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmBatchPermDelete = false
                     vm.batchPermanentDeleteNotes(selectedIds.toList()) { exitSelection() }
-                }) { Text("彻底删除", color = MaterialTheme.colorScheme.error) }
+                }) { Text(tr("彻底删除", "Delete Forever"), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirmBatchPermDelete = false }) { Text("取消") } },
+            dismissButton = {
+                TextButton(onClick = { confirmBatchPermDelete = false }) { Text(tr("取消", "Cancel")) }
+            },
         )
     }
 }
@@ -743,7 +853,7 @@ private fun EmptyState(
                     OutlinedButton(onClick = onNewFromTemplate) {
                         Icon(Icons.Default.GridView, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("从模板新建")
+                        Text(tr("从模板新建", "New from Template"))
                     }
                 }
             }
@@ -772,6 +882,7 @@ private fun MemoRow(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmPermanentDelete by remember { mutableStateOf(false) }
     val selectedActive = selectionMode && isSelected
+    val lang = LocalAppLanguage.current
     Box {
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -812,11 +923,16 @@ private fun MemoRow(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (memo.isPinned && !inTrash) {
-                            Icon(Icons.Default.PushPin, contentDescription = "置顶", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Icon(
+                                Icons.Default.PushPin,
+                                contentDescription = tr("置顶", "Pinned"),
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                             Spacer(Modifier.width(5.dp))
                         }
                         Text(
-                            displayTitle(memo.title),
+                            displayTitle(memo.title, lang = lang),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             fontFamily = LocalNoteFontFamily.current,
@@ -826,11 +942,20 @@ private fun MemoRow(
                         )
                         if (!isLocal && memo.hasPending) {
                             Spacer(Modifier.width(4.dp))
-                            Icon(Icons.Default.CloudOff, contentDescription = "未同步", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.outline)
+                            Icon(
+                                Icons.Default.CloudOff,
+                                contentDescription = tr("未同步", "Not synced"),
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.outline,
+                            )
                         }
                         if (!selectionMode) {
                             IconButton(onClick = { menu = true }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "笔记操作", modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = tr("笔记操作", "Note actions"),
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
                     }
@@ -847,9 +972,10 @@ private fun MemoRow(
                     }
                     Spacer(Modifier.height(10.dp))
                     val timeText = if (inTrash) {
-                        "删除于 ${formatRelative(memo.deletedAt ?: memo.updatedAt)}"
+                        val deletedRel = formatRelative(memo.deletedAt ?: memo.updatedAt, lang = lang)
+                        if (deletedRel.isNotEmpty()) tr("删除于 $deletedRel", "Deleted $deletedRel") else ""
                     } else {
-                        formatRelative(memo.updatedAt)
+                        formatRelative(memo.updatedAt, lang = lang)
                     }
                     val tagList = memo.tagsText.takeIf { it.isNotBlank() }?.split(" ")?.filter { it.isNotBlank() }.orEmpty()
                     FlowRow(
@@ -901,26 +1027,26 @@ private fun MemoRow(
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (inTrash) {
-                DropdownMenuItem(text = { Text("恢复笔记") }, onClick = { menu = false; onRestore() })
+                DropdownMenuItem(text = { Text(tr("恢复笔记", "Restore note")) }, onClick = { menu = false; onRestore() })
                 DropdownMenuItem(
-                    text = { Text("彻底删除", color = MaterialTheme.colorScheme.error) },
+                    text = { Text(tr("彻底删除", "Delete forever"), color = MaterialTheme.colorScheme.error) },
                     onClick = { menu = false; confirmPermanentDelete = true },
                 )
             } else {
                 DropdownMenuItem(
-                    text = { Text(if (memo.isPinned) "取消置顶" else "置顶") },
+                    text = { Text(if (memo.isPinned) tr("取消置顶", "Unpin") else tr("置顶", "Pin")) },
                     onClick = { menu = false; onTogglePin() },
                 )
                 DropdownMenuItem(
-                    text = { Text("移动到笔记本") },
+                    text = { Text(tr("移动到笔记本", "Move to notebook")) },
                     onClick = { menu = false; onMove() },
                 )
                 DropdownMenuItem(
-                    text = { Text("多选批量操作") },
+                    text = { Text(tr("多选批量操作", "Select multiple")) },
                     onClick = { menu = false; onLongClick() },
                 )
                 DropdownMenuItem(
-                    text = { Text("删除") },
+                    text = { Text(tr("删除", "Delete")) },
                     onClick = { menu = false; confirmDelete = true },
                 )
             }
@@ -929,23 +1055,29 @@ private fun MemoRow(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("移到回收站？") },
-            text = { Text("笔记会移到回收站，可在回收站中随时恢复。") },
-            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("删除") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
+            title = { Text(tr("移到回收站？", "Move to Trash?")) },
+            text = { Text(tr("笔记会移到回收站，可在回收站中随时恢复。", "This note will be moved to Trash and can be restored anytime.")) },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text(tr("删除", "Delete")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text(tr("取消", "Cancel")) }
+            },
         )
     }
     if (confirmPermanentDelete) {
         AlertDialog(
             onDismissRequest = { confirmPermanentDelete = false },
-            title = { Text("彻底删除笔记？") },
+            title = { Text(tr("彻底删除笔记？", "Permanently delete note?")) },
             text = { Text(resolveSinglePermanentDeleteMessage(isLocal)) },
             confirmButton = {
                 TextButton(onClick = { confirmPermanentDelete = false; onPermanentDelete() }) {
-                    Text("彻底删除", color = MaterialTheme.colorScheme.error)
+                    Text(tr("彻底删除", "Delete Forever"), color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = { TextButton(onClick = { confirmPermanentDelete = false }) { Text("取消") } },
+            dismissButton = {
+                TextButton(onClick = { confirmPermanentDelete = false }) { Text(tr("取消", "Cancel")) }
+            },
         )
     }
 }
@@ -991,12 +1123,12 @@ private fun NotebookDrawer(
             IconButton(onClick = { onToggleDarkMode(isDark) }) {
                 Icon(
                     imageVector = if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
-                    contentDescription = if (isDark) "切换到浅色模式" else "切换到深色模式",
+                    contentDescription = if (isDark) tr("切换到浅色模式", "Switch to light mode") else tr("切换到深色模式", "Switch to dark mode"),
                 )
             }
         }
         NavigationDrawerItem(
-            label = { Text("全部笔记") },
+            label = { Text(tr("全部笔记", "All Notes")) },
             icon = { Icon(Icons.AutoMirrored.Filled.Notes, contentDescription = null) },
             badge = { Text(totalCount.toString()) },
             selected = section is HomeSection.All && selectedTag == null,
@@ -1005,7 +1137,7 @@ private fun NotebookDrawer(
         )
         if (showCompanion) {
             NavigationDrawerItem(
-                label = { Text("AI 伴侣") },
+                label = { Text(tr("AI 伴侣", "AI Companion")) },
                 icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
                 selected = false,
                 onClick = onOpenCompanion,
@@ -1013,7 +1145,12 @@ private fun NotebookDrawer(
             )
         }
         NavigationDrawerItem(
-            label = { Text(if (selectedTag != null) "标签：#$selectedTag" else "标签筛选") },
+            label = {
+                Text(
+                    if (selectedTag != null) tr("标签：#$selectedTag", "Tag: #$selectedTag")
+                    else tr("标签筛选", "Filter by Tag"),
+                )
+            },
             icon = { Icon(Icons.Default.Tag, contentDescription = null) },
             badge = if (tagCount > 0) { { Text(tagCount.toString()) } } else null,
             selected = selectedTag != null && section !is HomeSection.Trash,
@@ -1021,7 +1158,7 @@ private fun NotebookDrawer(
             modifier = Modifier.padding(horizontal = 12.dp),
         )
         NavigationDrawerItem(
-            label = { Text("回收站") },
+            label = { Text(tr("回收站", "Trash")) },
             icon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
             badge = if (trashCount > 0) { { Text(trashCount.toString()) } } else null,
             selected = section is HomeSection.Trash,
@@ -1030,7 +1167,7 @@ private fun NotebookDrawer(
         )
         if (showTemplates) {
             NavigationDrawerItem(
-                label = { Text("从模板新建") },
+                label = { Text(tr("从模板新建", "New from Template")) },
                 icon = { Icon(Icons.Default.GridView, contentDescription = null) },
                 selected = false,
                 onClick = onNewFromTemplate,
@@ -1039,8 +1176,15 @@ private fun NotebookDrawer(
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Row(Modifier.padding(start = 28.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("笔记本", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-            IconButton(onClick = { onNewNotebook(null) }) { Icon(Icons.Default.CreateNewFolder, contentDescription = "新建笔记本") }
+            Text(
+                tr("笔记本", "Notebooks"),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { onNewNotebook(null) }) {
+                Icon(Icons.Default.CreateNewFolder, contentDescription = tr("新建笔记本", "New notebook"))
+            }
         }
         LazyColumn(Modifier.weight(1f)) {
             items(tree, key = { it.notebook.id }) { node ->
@@ -1059,7 +1203,7 @@ private fun NotebookDrawer(
         }
         HorizontalDivider()
         NavigationDrawerItem(
-            label = { Text("设置") },
+            label = { Text(tr("设置", "Settings")) },
             icon = { Icon(Icons.Default.Settings, contentDescription = null) },
             selected = false,
             onClick = onSettings,
@@ -1081,6 +1225,7 @@ private fun NotebookRow(
     onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val lang = LocalAppLanguage.current
     Box {
         Surface(
             color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
@@ -1101,7 +1246,7 @@ private fun NotebookRow(
                     IconButton(onClick = { onToggle(node.notebook.id) }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             if (isExpanded) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = if (isExpanded) "折叠" else "展开",
+                            contentDescription = if (isExpanded) tr("折叠", "Collapse") else tr("展开", "Expand"),
                         )
                     }
                 } else {
@@ -1109,25 +1254,30 @@ private fun NotebookRow(
                 }
                 Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(10.dp))
-                Text(node.notebook.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(
+                    LocalWorkspaceRules.displayNotebookName(node.notebook, lang),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 Text(node.notebook.memoCount.toString(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "笔记本操作", modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.MoreVert, contentDescription = tr("笔记本操作", "Notebook actions"), modifier = Modifier.size(16.dp))
                 }
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
-                text = { Text("新建子笔记本") },
+                text = { Text(tr("新建子笔记本", "New sub-notebook")) },
                 onClick = { menu = false; onNewChild() },
             )
             DropdownMenuItem(
-                text = { Text("重命名") },
+                text = { Text(tr("重命名", "Rename")) },
                 onClick = { menu = false; onRename() },
             )
             if (!node.notebook.isInbox()) {
                 DropdownMenuItem(
-                    text = { Text("删除笔记本", color = MaterialTheme.colorScheme.error) },
+                    text = { Text(tr("删除笔记本", "Delete notebook"), color = MaterialTheme.colorScheme.error) },
                     onClick = { menu = false; onDelete() },
                 )
             }

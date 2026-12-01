@@ -66,15 +66,20 @@ import com.nullptr.evernotes.ui.common.ModernTextField
 import com.nullptr.evernotes.data.ai.AiSkill
 import com.nullptr.evernotes.data.ai.AiSkillMarkdownCodec
 import com.nullptr.evernotes.data.ai.AiSkillsStore
+import com.nullptr.evernotes.data.ai.localizedFor
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 import java.util.UUID
 
-private val SKILL_TARGETS = listOf(
-    AiSkill.TARGET_BOTH to "伴侣 + 笔记",
-    AiSkill.TARGET_COMPANION to "仅 AI 伴侣",
-    AiSkill.TARGET_NOTE to "仅笔记助手",
+private val SKILL_TARGET_KEYS = listOf(
+    AiSkill.TARGET_BOTH,
+    AiSkill.TARGET_COMPANION,
+    AiSkill.TARGET_NOTE,
 )
 
-private val SAMPLE_SKILL_MD = """
+private fun sampleSkillMarkdown(): String = AppI18n.t(
+    zh = """
 ---
 name: "读书笔记提炼"
 slug: "book-notes"
@@ -87,7 +92,22 @@ defaultPrompt: "帮我按读书笔记技能梳理这段摘录"
 1. **核心观点一句话**：概括作者要论证的核心结论。
 2. **金句与原文呼应**（保留关键原句）。
 3. **3 个可执行启发**：说明如何应用到当前工作或生活。
-""".trimIndent()
+""".trimIndent(),
+    en = """
+---
+name: "Book Notes Distiller"
+slug: "book-notes"
+description: "Turn scattered book highlights into key takeaways and actionable insights"
+target: both
+defaultPrompt: "Distill these book excerpts using the book-notes skill"
+---
+
+Read the user's book excerpts or reflections and organize them into:
+1. **Core Thesis in One Sentence**: Summarize the author's central argument.
+2. **Key Quotes & Context**: Preserve notable original quotes with brief context.
+3. **3 Actionable Takeaways**: Explain how to apply them to current work or life.
+""".trimIndent(),
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -98,7 +118,9 @@ fun AiSkillsManagerDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val skills by store.skills.collectAsState()
+    val appLang = LocalAppLanguage.current
+    val rawSkills by store.skills.collectAsState()
+    val skills = remember(rawSkills, appLang) { rawSkills.map { it.localizedFor(appLang) } }
 
     var editingTarget by remember { mutableStateOf<AiSkill?>(null) }
     var creatingNew by remember { mutableStateOf(false) }
@@ -114,19 +136,19 @@ fun AiSkillsManagerDialog(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("AI 技能库 (Skills)") },
+                    title = { Text(tr("AI 技能库 (Skills)", "AI Skills")) },
                     actions = {
                         IconButton(onClick = { showImportDialog = true }) {
-                            Icon(Icons.Default.UploadFile, contentDescription = "导入 SKILL.md")
+                            Icon(Icons.Default.UploadFile, contentDescription = tr("导入 SKILL.md", "Import SKILL.md"))
                         }
                         IconButton(onClick = { creatingNew = true }) {
-                            Icon(Icons.Default.Add, contentDescription = "新建技能")
+                            Icon(Icons.Default.Add, contentDescription = tr("新建技能", "New skill"))
                         }
                         IconButton(onClick = { showRestoreConfirm = true }) {
-                            Icon(Icons.Default.Restore, contentDescription = "恢复内置技能")
+                            Icon(Icons.Default.Restore, contentDescription = tr("恢复内置技能", "Restore built-in skills"))
                         }
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭")
+                            Icon(Icons.Default.Close, contentDescription = tr("关闭", "Close"))
                         }
                     },
                 )
@@ -142,7 +164,10 @@ fun AiSkillsManagerDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "技能相当于可复用的角色指令包（兼容 SKILL.md 格式）：可在 AI 伴侣中输入 /斜杠命令 调用，或在笔记 AI 助手里一键运行。",
+                        text = tr(
+                            "技能相当于可复用的角色指令包（兼容 SKILL.md 格式）：可在 AI 伴侣中输入 /斜杠命令 调用，或在笔记 AI 助手里一键运行。",
+                            "Skills are reusable role instruction packs (SKILL.md compatible): invoke them with /commands in AI Companion or run them in one tap inside the Note AI Assistant.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -160,7 +185,10 @@ fun AiSkillsManagerDialog(
 
                 if (skills.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("暂无技能，点右上角 + 新建或导入 SKILL.md", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            tr("暂无技能，点右上角 + 新建或导入 SKILL.md", "No skills yet. Tap + in the top right to create or import SKILL.md."),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 } else {
                     LazyColumn(
@@ -222,7 +250,7 @@ fun AiSkillsManagerDialog(
                                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         SkillBadge(
-                                            text = if (skill.builtIn) "内置" else "自定义",
+                                            text = if (skill.builtIn) tr("内置", "Built-in") else tr("自定义", "Custom"),
                                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                         )
@@ -250,7 +278,7 @@ fun AiSkillsManagerDialog(
                                                 leadingIcon = if (isPinnedActive) {
                                                     { Icon(Icons.Default.Check, null, Modifier.size(15.dp)) }
                                                 } else null,
-                                                label = { Text(if (isPinnedActive) "已挂载到当前对话" else "挂载到当前对话") },
+                                                label = { Text(if (isPinnedActive) tr("已挂载到当前对话", "Active in chat") else tr("挂载到当前对话", "Use in chat")) },
                                             )
                                         }
                                         Spacer(Modifier.weight(1f))
@@ -259,16 +287,16 @@ fun AiSkillsManagerDialog(
                                                 val md = AiSkillMarkdownCodec.formatSkillMarkdown(skill)
                                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                                 cm?.setPrimaryClip(ClipData.newPlainText("SKILL.md", md))
-                                                Toast.makeText(context, "已复制 SKILL.md", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, AppI18n.t("已复制 SKILL.md", "SKILL.md copied"), Toast.LENGTH_SHORT).show()
                                             },
                                         ) {
-                                            Icon(Icons.Default.ContentCopy, contentDescription = "复制 SKILL.md", modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Default.ContentCopy, contentDescription = tr("复制 SKILL.md", "Copy SKILL.md"), modifier = Modifier.size(18.dp))
                                         }
                                         if (!skill.builtIn) {
                                             IconButton(onClick = { deleteTarget = skill }) {
                                                 Icon(
                                                     Icons.Default.Delete,
-                                                    contentDescription = "删除技能",
+                                                    contentDescription = tr("删除技能", "Delete skill"),
                                                     tint = MaterialTheme.colorScheme.error,
                                                     modifier = Modifier.size(18.dp),
                                                 )
@@ -294,7 +322,7 @@ fun AiSkillsManagerDialog(
                         creatingNew = false
                         editingTarget = null
                     }
-                    .onFailure { errorMessage = it.message ?: "保存技能失败" }
+                    .onFailure { errorMessage = it.message ?: AppI18n.t("保存技能失败", "Failed to save skill") }
             },
             onDismiss = {
                 creatingNew = false
@@ -307,7 +335,11 @@ fun AiSkillsManagerDialog(
         SkillImportMarkdownDialog(
             onImport = { raw ->
                 val created = store.importFromMarkdown(raw)
-                Toast.makeText(context, "已导入技能：/${created.slug}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    AppI18n.t("已导入技能：/${created.slug}", "Imported skill: /${created.slug}"),
+                    Toast.LENGTH_SHORT,
+                ).show()
                 showImportDialog = false
             },
             onDismiss = { showImportDialog = false },
@@ -317,35 +349,49 @@ fun AiSkillsManagerDialog(
     if (showRestoreConfirm) {
         AlertDialog(
             onDismissRequest = { showRestoreConfirm = false },
-            title = { Text("恢复默认内置技能？") },
-            text = { Text("将还原内置技能的默认指令，你自定义或导入的技能会继续保留。") },
+            title = { Text(tr("恢复默认内置技能？", "Restore default built-in skills?")) },
+            text = {
+                Text(
+                    tr(
+                        "将还原内置技能的默认指令，你自定义或导入的技能会继续保留。",
+                        "Built-in skill instructions will be reset to defaults. Your custom and imported skills will be kept.",
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showRestoreConfirm = false
                         store.restoreBuiltIns()
-                        Toast.makeText(context, "已恢复内置技能", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, AppI18n.t("已恢复内置技能", "Built-in skills restored"), Toast.LENGTH_SHORT).show()
                     },
-                ) { Text("恢复") }
+                ) { Text(tr("恢复", "Restore")) }
             },
-            dismissButton = { TextButton(onClick = { showRestoreConfirm = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { showRestoreConfirm = false }) { Text(tr("取消", "Cancel")) } },
         )
     }
 
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("删除技能？") },
-            text = { Text("确定要删除「${target.name}」(/${target.slug}) 吗？此操作无法撤销。") },
+            title = { Text(tr("删除技能？", "Delete skill?")) },
+            text = {
+                Text(
+                    tr(
+                        "确定要删除「${target.name}」(/${target.slug}) 吗？此操作无法撤销。",
+                        "Delete \"${target.name}\" (/${target.slug})? This cannot be undone.",
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
                         store.delete(target.id)
                         deleteTarget = null
                     },
-                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                ) { Text(tr("删除", "Delete"), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text(tr("取消", "Cancel")) } },
         )
     }
 }
@@ -369,10 +415,11 @@ private fun SkillBadge(
     }
 }
 
+@Composable
 private fun targetLabel(target: String): String = when (target) {
-    AiSkill.TARGET_COMPANION -> "仅 AI 伴侣"
-    AiSkill.TARGET_NOTE -> "仅笔记助手"
-    else -> "伴侣 + 笔记"
+    AiSkill.TARGET_COMPANION -> tr("仅 AI 伴侣", "Companion only")
+    AiSkill.TARGET_NOTE -> tr("仅笔记助手", "Note AI only")
+    else -> tr("伴侣 + 笔记", "Companion + Note")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -391,7 +438,7 @@ private fun SkillEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "新建 AI 技能" else "编辑技能") },
+        title = { Text(if (existing == null) tr("新建 AI 技能", "New AI Skill") else tr("编辑技能", "Edit Skill")) },
         text = {
             Column(
                 modifier = Modifier
@@ -402,47 +449,47 @@ private fun SkillEditorDialog(
                 ModernTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = "技能名称",
+                    label = tr("技能名称", "Skill name"),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ModernTextField(
                     value = slug,
                     onValueChange = { slug = it },
-                    label = "斜杠命令 (/slug，可选)",
-                    placeholder = "例如 weekly-review",
+                    label = tr("斜杠命令 (/slug，可选)", "Slash command (/slug, optional)"),
+                    placeholder = tr("例如 weekly-review", "e.g. weekly-review"),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ModernTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = "一句话说明",
+                    label = tr("一句话说明", "Short description"),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("适用入口", style = MaterialTheme.typography.labelMedium)
+                Text(tr("适用入口", "Available in"), style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((key, label) in SKILL_TARGETS) {
+                    for (key in SKILL_TARGET_KEYS) {
                         FilterChip(
                             selected = target == key,
                             onClick = { target = key },
-                            label = { Text(label) },
+                            label = { Text(targetLabel(key)) },
                         )
                     }
                 }
                 ModernTextField(
                     value = defaultPrompt,
                     onValueChange = { defaultPrompt = it },
-                    label = "快捷触发默认问句（可选）",
-                    placeholder = "直接发 /命令 无参数时自动填入",
+                    label = tr("快捷触发默认问句（可选）", "Default prompt (optional)"),
+                    placeholder = tr("直接发 /命令 无参数时自动填入", "Used when running /command with no arguments"),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ModernTextField(
                     value = instructions,
                     onValueChange = { instructions = it },
-                    label = "技能指令正文（Markdown 规范 / 工作流）",
+                    label = tr("技能指令正文（Markdown 规范 / 工作流）", "Skill instructions (Markdown / workflow)"),
                     minLines = 5,
                     maxLines = 12,
                     modifier = Modifier.fillMaxWidth(),
@@ -467,10 +514,10 @@ private fun SkillEditorDialog(
                     )
                     onSave(saved)
                 },
-            ) { Text("保存") }
+            ) { Text(tr("保存", "Save")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) }
         },
     )
 }
@@ -488,18 +535,18 @@ private fun SkillImportMarkdownDialog(
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching {
             context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                ?: error("无法读取该文件")
+                ?: error(AppI18n.t("无法读取该文件", "Unable to read this file"))
         }.onSuccess { text ->
             rawMarkdown = text
             parseError = null
         }.onFailure {
-            parseError = it.message ?: "读取文件失败"
+            parseError = it.message ?: AppI18n.t("读取文件失败", "Failed to read file")
         }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("导入 SKILL.md") },
+        title = { Text(tr("导入 SKILL.md", "Import SKILL.md")) },
         text = {
             Column(
                 modifier = Modifier
@@ -513,18 +560,18 @@ private fun SkillImportMarkdownDialog(
                             runCatching {
                                 openMdLauncher.launch(arrayOf("text/*", "application/octet-stream"))
                             }.onFailure {
-                                parseError = "找不到可用的文件选择器"
+                                parseError = AppI18n.t("找不到可用的文件选择器", "No file picker available")
                             }
                         },
-                    ) { Text("从 .md 文件读取") }
-                    TextButton(onClick = { rawMarkdown = SAMPLE_SKILL_MD; parseError = null }) {
-                        Text("填入示例")
+                    ) { Text(tr("从 .md 文件读取", "Load .md file")) }
+                    TextButton(onClick = { rawMarkdown = sampleSkillMarkdown(); parseError = null }) {
+                        Text(tr("填入示例", "Insert example"))
                     }
                 }
                 ModernTextField(
                     value = rawMarkdown,
                     onValueChange = { rawMarkdown = it; parseError = null },
-                    label = "粘贴 SKILL.md 全文（支持 YAML Frontmatter）",
+                    label = tr("粘贴 SKILL.md 全文（支持 YAML Frontmatter）", "Paste SKILL.md content (YAML frontmatter supported)"),
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     minLines = 7,
                     maxLines = 14,
@@ -540,12 +587,12 @@ private fun SkillImportMarkdownDialog(
                 enabled = rawMarkdown.isNotBlank(),
                 onClick = {
                     runCatching { onImport(rawMarkdown) }
-                        .onFailure { parseError = it.message ?: "解析 SKILL.md 失败" }
+                        .onFailure { parseError = it.message ?: AppI18n.t("解析 SKILL.md 失败", "Failed to parse SKILL.md") }
                 },
-            ) { Text("导入") }
+            ) { Text(tr("导入", "Import")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) }
         },
     )
 }

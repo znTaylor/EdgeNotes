@@ -1,5 +1,6 @@
 package com.nullptr.evernotes.outliner
 
+import com.nullptr.evernotes.i18n.AppI18n
 import java.util.UUID
 
 /**
@@ -326,15 +327,15 @@ object OutlineMarkdownCodec {
      */
     fun plainSummary(rawBlock: String): String {
         val trimmed = rawBlock.replace("\r\n", "\n").replace("\r", "\n").trim()
-        if (trimmed.isEmpty()) return "Markdown 块"
-        if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) return "代码块"
-        if (trimmed.startsWith("$$")) return "公式块"
-        if (isStandaloneMediaLine(trimmed)) return "图片/附件"
+        if (trimmed.isEmpty()) return AppI18n.t("Markdown 块", "Markdown block")
+        if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) return AppI18n.t("代码块", "Code block")
+        if (trimmed.startsWith("$$")) return AppI18n.t("公式块", "Math block")
+        if (isStandaloneMediaLine(trimmed)) return AppI18n.t("图片/附件", "Image / Attachment")
         val lines = trimmed.split("\n")
         if (lines.size >= 2 && lines[0].contains('|') && tableSeparatorRegex.matches(lines[1].trim())) {
-            return "表格"
+            return AppI18n.t("表格", "Table")
         }
-        return lines.first().trim().take(40).ifEmpty { "Markdown 块" }
+        return lines.first().trim().take(40).ifEmpty { AppI18n.t("Markdown 块", "Markdown block") }
     }
 
     private fun isSingleEmptyNode(node: OutlineNode): Boolean {

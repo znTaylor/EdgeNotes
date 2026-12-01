@@ -8,6 +8,7 @@ import com.nullptr.evernotes.data.api.LoginMfaInput
 import com.nullptr.evernotes.data.api.MfaChallenge
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.session.SessionStore
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,9 @@ class AuthRepository(
     suspend fun checkInstance(baseUrl: String): String {
         val client = anonymousClient(baseUrl)
         val health = client.health()
-        if (!health.ok) throw ApiException(0, "not_edgeever", "该地址不是可用的 EdgeEver 服务")
+        if (!health.ok) {
+            throw ApiException(0, "not_edgeever", AppI18n.t("该地址不是可用的 EdgeEver 服务", "This URL is not a valid EdgeEver server"))
+        }
         return client.baseUrl.toString().trimEnd('/')
     }
 
@@ -41,7 +44,7 @@ class AuthRepository(
         val normalized = checkInstance(baseUrl)
         val client = anonymousClient(normalized)
         return try {
-            val auth = client.login(LoginInput(username.trim(), password, sessions.deviceId, "zh-CN"))
+            val auth = client.login(LoginInput(username.trim(), password, sessions.deviceId, AppI18n.apiLocale))
             LoginResult.Success(finish(normalized, auth, username))
         } catch (e: ApiException) {
             val challenge = e.mfaChallenge
@@ -64,12 +67,20 @@ class AuthRepository(
         val token = auth.sessionToken
         val user = auth.user
         if (token.isNullOrBlank() || user == null) {
-            throw ApiException(0, "no_session", "服务器没有返回登录会话，请确认服务端版本")
+            throw ApiException(
+                0,
+                "no_session",
+                AppI18n.t("服务器没有返回登录会话，请确认服务端版本", "The server did not return a login session. Please check the server version."),
+            )
         }
         if (auth.mfaRebindRequired == true) {
             throw ApiException(
-                403, "mfa_rebind_required",
-                "你使用了恢复码登录。请先在网页端重新绑定两步验证，再用验证码登录本应用。",
+                403,
+                "mfa_rebind_required",
+                AppI18n.t(
+                    "你使用了恢复码登录。请先在网页端重新绑定两步验证，再用验证码登录本应用。",
+                    "You signed in with a recovery code. Please rebind two-factor authentication on the web before signing in to this app with a verification code.",
+                ),
             )
         }
         val session = Session(baseUrl, token, user)

@@ -65,6 +65,10 @@ import com.nullptr.evernotes.data.LoginResult
 import com.nullptr.evernotes.data.LoginStep
 import com.nullptr.evernotes.data.api.MfaChallenge
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.ResolvedLanguage
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.ModernSecureTextField
 import com.nullptr.evernotes.ui.common.ModernTextField
 import kotlinx.coroutines.CancellationException
@@ -200,10 +204,11 @@ internal fun resolveCloudFormBackLabel(
     directCloudLogin: Boolean,
     hasMfaChallenge: Boolean,
     hasNavigateBack: Boolean,
+    lang: ResolvedLanguage = AppI18n.current(),
 ): String = when {
-    hasMfaChallenge -> "返回登录"
-    directCloudLogin && hasNavigateBack -> "返回设置"
-    else -> "返回选择模式"
+    hasMfaChallenge -> if (lang.isEnglish) "Back to Sign In" else "返回登录"
+    directCloudLogin && hasNavigateBack -> if (lang.isEnglish) "Back to Settings" else "返回设置"
+    else -> if (lang.isEnglish) "Back to Mode Selection" else "返回选择模式"
 }
 
 class LoginViewModel(
@@ -258,20 +263,27 @@ class LoginViewModel(
         if (busy) return
         val pending = mfa
         if (pending == null && (baseUrl.isBlank() || username.isBlank() || password.text.isEmpty())) {
-            controller.setError("请填写服务器地址、用户名和密码")
+            controller.setError(AppI18n.t("请填写服务器地址、用户名和密码", "Please enter the server URL, username, and password"))
             return
         }
         if (pending != null && code.isBlank()) {
-            controller.setError(if (useRecoveryCode) "请输入恢复码" else "请输入 6 位验证码")
+            controller.setError(
+                if (useRecoveryCode) AppI18n.t("请输入恢复码", "Please enter a recovery code")
+                else AppI18n.t("请输入 6 位验证码", "Please enter the 6-digit verification code"),
+            )
             return
         }
         controller.launchAuthAction(
             onError = { e ->
                 when {
-                    e is com.nullptr.evernotes.data.api.ApiException && e.status == 401 && pending == null -> "用户名或密码错误"
-                    e is com.nullptr.evernotes.data.api.ApiException && e.status == 401 -> "验证码错误或已过期"
-                    e is com.nullptr.evernotes.data.api.ApiException && e.status == 429 ->
-                        "尝试次数过多，请 ${e.retryAfterSeconds ?: 60} 秒后再试"
+                    e is com.nullptr.evernotes.data.api.ApiException && e.status == 401 && pending == null ->
+                        AppI18n.t("用户名或密码错误", "Incorrect username or password")
+                    e is com.nullptr.evernotes.data.api.ApiException && e.status == 401 ->
+                        AppI18n.t("验证码错误或已过期", "Invalid or expired verification code")
+                    e is com.nullptr.evernotes.data.api.ApiException && e.status == 429 -> {
+                        val waitSec = e.retryAfterSeconds ?: 60
+                        AppI18n.t("尝试次数过多，请 $waitSec 秒后再试", "Too many attempts. Please try again in ${waitSec}s")
+                    }
                     else -> describe(e)
                 }
             },
@@ -299,6 +311,7 @@ class LoginViewModel(
 
 @Composable
 fun LoginScreen(vm: LoginViewModel, onNavigateBack: (() -> Unit)? = null) {
+    val lang = LocalAppLanguage.current
     var showPassword by remember { mutableStateOf(false) }
     val backAction = resolveCloudFormBackAction(
         directCloudLogin = vm.directCloudLogin,
@@ -309,6 +322,7 @@ fun LoginScreen(vm: LoginViewModel, onNavigateBack: (() -> Unit)? = null) {
         directCloudLogin = vm.directCloudLogin,
         hasMfaChallenge = vm.mfa != null,
         hasNavigateBack = onNavigateBack != null,
+        lang = lang,
     )
     val handleCloudBack: () -> Unit = {
         when (backAction) {
@@ -374,7 +388,7 @@ fun LoginScreen(vm: LoginViewModel, onNavigateBack: (() -> Unit)? = null) {
                     )
                     Image(
                         painter = painterResource(R.drawable.ic_launcher_foreground),
-                        contentDescription = "EdgeNotes 图标",
+                        contentDescription = tr("EdgeNotes 图标", "EdgeNotes icon"),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.requiredSize(108.dp),
                     )
@@ -383,7 +397,11 @@ fun LoginScreen(vm: LoginViewModel, onNavigateBack: (() -> Unit)? = null) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("EdgeNotes", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    if (vm.step == LoginStep.ChooseMode) "选择你的笔记存储方式" else "连接你自己部署的 EdgeEver 服务",
+                    if (vm.step == LoginStep.ChooseMode) {
+                        tr("选择你的笔记存储方式", "Choose how to store your notes")
+                    } else {
+                        tr("连接你自己部署的 EdgeEver 服务", "Connect to your self-hosted EdgeEver server")
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -392,16 +410,22 @@ fun LoginScreen(vm: LoginViewModel, onNavigateBack: (() -> Unit)? = null) {
             if (vm.step == LoginStep.ChooseMode) {
                 ModeOptionCard(
                     icon = Icons.Default.Smartphone,
-                    title = "本地模式（纯本机存储）",
-                    subtitle = "无需服务器和账号，笔记与图片仅保存在本机，随时可在设置中切换",
+                    title = tr("本地模式（纯本机存储）", "Local Mode (On-Device Storage)"),
+                    subtitle = tr(
+                        "无需服务器和账号，笔记与图片仅保存在本机，随时可在设置中切换",
+                        "No server or account needed. Notes and images stay on this device; switch anytime in Settings.",
+                    ),
                     busy = vm.busy,
                     enabled = !vm.busy,
                     onClick = vm::enterLocalMode,
                 )
                 ModeOptionCard(
                     icon = Icons.Default.Cloud,
-                    title = "连接 Cloudflare（EdgeEver 服务）",
-                    subtitle = "连接自建 EdgeEver 实例，支持多设备同步、AI 助手、语音速记与公开分享",
+                    title = tr("连接 Cloudflare（EdgeEver 服务）", "Connect to Cloudflare (EdgeEver)"),
+                    subtitle = tr(
+                        "连接自建 EdgeEver 实例，支持多设备同步、AI 助手、语音速记与公开分享",
+                        "Connect a self-hosted EdgeEver instance for multi-device sync, AI assistant, voice notes, and public sharing.",
+                    ),
                     busy = false,
                     enabled = !vm.busy,
                     onClick = vm::selectCloudMode,
@@ -423,26 +447,29 @@ fun LoginScreen(vm: LoginViewModel, onNavigateBack: (() -> Unit)? = null) {
                             ModernTextField(
                                 value = vm.baseUrl,
                                 onValueChange = { vm.baseUrl = it },
-                                label = "服务器地址",
+                                label = tr("服务器地址", "Server URL"),
                                 placeholder = "https://notes.example.com",
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                                 supportingText = if (vm.baseUrl.trim().startsWith("http://", ignoreCase = true)) {
-                                    "http:// 不加密，密码和笔记可能被同一网络中的他人看到。建议使用 https://"
+                                    tr(
+                                        "http:// 不加密，密码和笔记可能被同一网络中的他人看到。建议使用 https://",
+                                        "http:// is unencrypted—others on the same network may see your password and notes. Use https:// instead.",
+                                    )
                                 } else null,
                             )
                             ModernTextField(
                                 value = vm.username,
                                 onValueChange = { vm.username = it },
-                                label = "用户名",
+                                label = tr("用户名", "Username"),
                                 placeholder = "admin",
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             )
                             ModernSecureTextField(
                                 state = vm.password,
-                                label = "密码",
-                                placeholder = "输入登录密码",
+                                label = tr("密码", "Password"),
+                                placeholder = tr("输入登录密码", "Enter password"),
                                 textObfuscationMode = if (showPassword) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                                 onKeyboardAction = { vm.submit() },
@@ -450,23 +477,27 @@ fun LoginScreen(vm: LoginViewModel, onNavigateBack: (() -> Unit)? = null) {
                                     IconButton(onClick = { showPassword = !showPassword }) {
                                         Icon(
                                             if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                            contentDescription = if (showPassword) "隐藏密码" else "显示密码",
+                                            contentDescription = if (showPassword) tr("隐藏密码", "Hide password") else tr("显示密码", "Show password"),
                                         )
                                     }
                                 },
                             )
                         } else {
-                            Text("两步验证", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(tr("两步验证", "Two-Factor Authentication"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                if (vm.useRecoveryCode) "输入一个未使用过的恢复码。" else "输入身份验证器应用中的 6 位验证码。",
+                                if (vm.useRecoveryCode) {
+                                    tr("输入一个未使用过的恢复码。", "Enter an unused recovery code.")
+                                } else {
+                                    tr("输入身份验证器应用中的 6 位验证码。", "Enter the 6-digit code from your authenticator app.")
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             ModernTextField(
                                 value = vm.code,
                                 onValueChange = { vm.code = it },
-                                label = if (vm.useRecoveryCode) "恢复码" else "6 位验证码",
-                                placeholder = if (vm.useRecoveryCode) "例如 XXXX-XXXX" else "000000",
+                                label = if (vm.useRecoveryCode) tr("恢复码", "Recovery Code") else tr("6 位验证码", "6-Digit Code"),
+                                placeholder = if (vm.useRecoveryCode) tr("例如 XXXX-XXXX", "e.g. XXXX-XXXX") else "000000",
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = if (vm.useRecoveryCode) KeyboardType.Ascii else KeyboardType.NumberPassword,
@@ -475,10 +506,10 @@ fun LoginScreen(vm: LoginViewModel, onNavigateBack: (() -> Unit)? = null) {
                             )
                             Row {
                                 TextButton(onClick = { vm.useRecoveryCode = !vm.useRecoveryCode; vm.code = "" }) {
-                                    Text(if (vm.useRecoveryCode) "改用验证码" else "改用恢复码")
+                                    Text(if (vm.useRecoveryCode) tr("改用验证码", "Use authenticator code") else tr("改用恢复码", "Use recovery code"))
                                 }
                                 Spacer(Modifier.weight(1f))
-                                TextButton(onClick = vm::cancelMfa) { Text("返回") }
+                                TextButton(onClick = vm::cancelMfa) { Text(tr("返回", "Back")) }
                             }
                         }
 
@@ -499,14 +530,17 @@ fun LoginScreen(vm: LoginViewModel, onNavigateBack: (() -> Unit)? = null) {
                                     color = MaterialTheme.colorScheme.onPrimary,
                                 )
                             } else {
-                                Text(if (mfa == null) "登录" else "验证", fontWeight = FontWeight.SemiBold)
+                                Text(if (mfa == null) tr("登录", "Sign In") else tr("验证", "Verify"), fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
 
                 Text(
-                    "管理员默认用户名为 admin。登录后笔记会缓存到本机，离线也能查看和编辑。",
+                    tr(
+                        "管理员默认用户名为 admin。登录后笔记会缓存到本机，离线也能查看和编辑。",
+                        "Default admin username is admin. After signing in, notes are cached locally for offline viewing and editing.",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -515,7 +549,7 @@ fun LoginScreen(vm: LoginViewModel, onNavigateBack: (() -> Unit)? = null) {
 
                 if (!vm.directCloudLogin) {
                     TextButton(onClick = vm::enterLocalMode, enabled = !vm.busy) {
-                        Text("或先使用本地模式")
+                        Text(tr("或先使用本地模式", "Or start in Local Mode"))
                     }
                 }
             }

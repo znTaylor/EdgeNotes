@@ -107,6 +107,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.theme.LocalDarkTheme
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -247,10 +249,11 @@ fun OutlinerEditorView(
         OutlineInlineFormatter.editVisualTransformation(inlineStyles)
     }
 
+    val lang = LocalAppLanguage.current
     val visibleItems = remember(state.doc, state.zoomedRootId, searchQuery) {
         controller.visibleItems(searchQuery)
     }
-    val breadcrumbs = remember(state.doc, state.zoomedRootId) {
+    val breadcrumbs = remember(state.doc, state.zoomedRootId, lang) {
         controller.breadcrumbs()
     }
     val zoomedRootNode = remember(state.doc, state.zoomedRootId) {
@@ -608,7 +611,7 @@ fun OutlinerEditorView(
                                     )
                                 }
                                 Text(
-                                    text = "添加子项…",
+                                    text = tr("添加子项…", "Add child…"),
                                     style = MaterialTheme.typography.bodyMedium.copy(fontFamily = noteFont),
                                     color = colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                                 )
@@ -617,7 +620,7 @@ fun OutlinerEditorView(
                     } else {
                         item(key = "__outliner_empty_readonly_hint__") {
                             Text(
-                                text = "暂无子项，双击可编辑",
+                                text = tr("暂无子项，双击可编辑", "No children yet. Double-tap to edit"),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontFamily = noteFont),
                                 color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier
@@ -856,7 +859,7 @@ private fun ZoomedRootHeader(
                         shouldRequestFocus = pendingFocusNodeId == node.id,
                         onConsumeFocusRequest = { onConsumeFocusRequest(node.id) },
                         onContentMutated = onContentMutated,
-                        placeholder = "输入标题…",
+                        placeholder = tr("输入标题…", "Enter title…"),
                     )
                 } else {
                     val formatted = remember(node.text, inlineStyles) {
@@ -886,7 +889,7 @@ private fun ZoomedRootHeader(
                     ) {
                         if (node.text.isEmpty()) {
                             Text(
-                                text = "无标题",
+                                text = tr("无标题", "Untitled"),
                                 style = titleStyle.copy(
                                     color = colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                                 ),
@@ -954,7 +957,7 @@ private fun OutlineTaskCheckbox(
             if (checked) {
                 Icon(
                     imageVector = Icons.Filled.Check,
-                    contentDescription = "已完成",
+                    contentDescription = tr("已完成", "Completed"),
                     tint = colorScheme.onPrimary,
                     modifier = Modifier.size(12.dp),
                 )
@@ -1060,7 +1063,7 @@ private fun OutlineRow(
             ) {
                 Icon(
                     imageVector = Icons.Filled.DragIndicator,
-                    contentDescription = "拖拽调序",
+                    contentDescription = tr("拖拽调序", "Drag to reorder"),
                     tint = colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
                     modifier = Modifier.size(14.dp),
                 )
@@ -1093,7 +1096,7 @@ private fun OutlineRow(
                     } else {
                         Icons.Filled.ArrowDropDown
                     },
-                    contentDescription = if (node.collapsed) "展开" else "折叠",
+                    contentDescription = if (node.collapsed) tr("展开", "Expand") else tr("折叠", "Collapse"),
                     tint = colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                     modifier = Modifier.size(16.dp),
                 )
@@ -1218,7 +1221,7 @@ private fun OutlineRow(
                     ) {
                         if (node.text.isEmpty()) {
                             Text(
-                                text = if (readOnly) " " else "输入内容…",
+                                text = if (readOnly) " " else tr("输入内容…", "Type something…"),
                                 style = baseTextStyle.copy(
                                     color = colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                                 ),
@@ -1262,8 +1265,9 @@ private fun FocusedOutlineNodeTextField(
     shouldRequestFocus: Boolean,
     onConsumeFocusRequest: () -> Unit,
     onContentMutated: () -> Unit,
-    placeholder: String = "输入内容…",
+    placeholder: String? = null,
 ) {
+    val resolvedPlaceholder = placeholder ?: tr("输入内容…", "Type something…")
     val colorScheme = MaterialTheme.colorScheme
     val focusRequester = remember(node.id) { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1387,7 +1391,7 @@ private fun FocusedOutlineNodeTextField(
             Box(Modifier.fillMaxWidth()) {
                 if (tfv.text.isEmpty()) {
                     Text(
-                        text = placeholder,
+                        text = resolvedPlaceholder,
                         style = textStyle.copy(
                             color = colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
                         ),
@@ -1504,7 +1508,7 @@ private fun OutlineSubNoteBlock(
             Box(Modifier.fillMaxWidth()) {
                 if (noteFieldState.text.isEmpty()) {
                     Text(
-                        text = "添加备注…",
+                        text = tr("添加备注…", "Add note…"),
                         style = noteStyle.copy(
                             color = colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                         ),
@@ -1522,7 +1526,8 @@ private fun RawBlockCard(
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val summary = remember(rawBlock) { OutlineMarkdownCodec.plainSummary(rawBlock) }
+    val lang = LocalAppLanguage.current
+    val summary = remember(rawBlock, lang) { OutlineMarkdownCodec.plainSummary(rawBlock) }
     val preview = remember(rawBlock) {
         rawBlock.replace("\r\n", "\n").replace("\r", "\n")
             .lineSequence()
@@ -1562,7 +1567,7 @@ private fun RawBlockCard(
                     )
                 }
                 Text(
-                    text = "在富文本模式下编辑",
+                    text = tr("在富文本模式下编辑", "Edit in Rich Text mode"),
                     style = MaterialTheme.typography.labelSmall,
                     color = colorScheme.onSurfaceVariant,
                 )
@@ -1621,7 +1626,7 @@ private fun OutlinerToolbar(
                 // 1. 反缩进
                 ToolbarIconAction(
                     icon = Icons.AutoMirrored.Filled.FormatIndentDecrease,
-                    label = "反缩进",
+                    label = tr("反缩进", "Outdent"),
                     enabled = canOutdent,
                     onClick = {
                         if (focusedId != null && controller.outdent(focusedId)) {
@@ -1632,7 +1637,7 @@ private fun OutlinerToolbar(
                 // 2. 缩进
                 ToolbarIconAction(
                     icon = Icons.AutoMirrored.Filled.FormatIndentIncrease,
-                    label = "缩进",
+                    label = tr("缩进", "Indent"),
                     enabled = canIndent,
                     onClick = {
                         if (focusedId != null && controller.indent(focusedId)) {
@@ -1643,7 +1648,7 @@ private fun OutlinerToolbar(
                 // 3. 上移
                 ToolbarIconAction(
                     icon = Icons.Filled.ArrowUpward,
-                    label = "上移",
+                    label = tr("上移", "Move Up"),
                     enabled = canMoveUp,
                     onClick = {
                         if (focusedId != null && controller.moveUp(focusedId)) {
@@ -1654,7 +1659,7 @@ private fun OutlinerToolbar(
                 // 4. 下移
                 ToolbarIconAction(
                     icon = Icons.Filled.ArrowDownward,
-                    label = "下移",
+                    label = tr("下移", "Move Down"),
                     enabled = canMoveDown,
                     onClick = {
                         if (focusedId != null && controller.moveDown(focusedId)) {
@@ -1665,7 +1670,7 @@ private fun OutlinerToolbar(
                 // 5. 待办
                 ToolbarIconAction(
                     icon = Icons.Filled.CheckBox,
-                    label = "待办",
+                    label = tr("待办", "To-Do"),
                     enabled = editable,
                     active = focusedNode?.taskState != null && focusedNode.taskState != OutlineTaskState.None,
                     onClick = {
@@ -1678,7 +1683,7 @@ private fun OutlinerToolbar(
                 // 6. 备注
                 ToolbarIconAction(
                     icon = Icons.AutoMirrored.Filled.Notes,
-                    label = "备注",
+                    label = tr("备注", "Note"),
                     enabled = editable,
                     active = isNoteExpandedForFocused,
                     onClick = { focusedId?.let(onToggleNote) },
@@ -1697,7 +1702,7 @@ private fun OutlinerToolbar(
                 // 8. 加粗
                 ToolbarIconAction(
                     icon = Icons.Filled.FormatBold,
-                    label = "加粗",
+                    label = tr("加粗", "Bold"),
                     enabled = editable,
                     onClick = {
                         if (focusedId != null && controller.wrapSelection(focusedId, "**") != null) {
@@ -1708,7 +1713,7 @@ private fun OutlinerToolbar(
                 // 9. 高亮
                 ToolbarIconAction(
                     icon = Icons.Filled.BorderColor,
-                    label = "高亮",
+                    label = tr("高亮", "Highlight"),
                     enabled = editable,
                     onClick = {
                         if (focusedId != null && controller.wrapSelection(focusedId, "==") != null) {
@@ -1719,14 +1724,14 @@ private fun OutlinerToolbar(
                 // 10. 聚焦
                 ToolbarIconAction(
                     icon = Icons.Filled.CenterFocusStrong,
-                    label = "聚焦",
+                    label = tr("聚焦", "Focus"),
                     enabled = canZoom,
                     onClick = { focusedId?.let { controller.zoomTo(it) } },
                 )
                 // 11. 撤销
                 ToolbarIconAction(
                     icon = Icons.AutoMirrored.Filled.Undo,
-                    label = "撤销",
+                    label = tr("撤销", "Undo"),
                     enabled = state.canUndo,
                     onClick = {
                         if (controller.undo()) {
@@ -1737,7 +1742,7 @@ private fun OutlinerToolbar(
                 // 12. 重做
                 ToolbarIconAction(
                     icon = Icons.AutoMirrored.Filled.Redo,
-                    label = "重做",
+                    label = tr("重做", "Redo"),
                     enabled = state.canRedo,
                     onClick = {
                         if (controller.redo()) {
@@ -1748,7 +1753,7 @@ private fun OutlinerToolbar(
                 // 13. 收起键盘
                 ToolbarIconAction(
                     icon = Icons.Filled.KeyboardHide,
-                    label = "收起键盘",
+                    label = tr("收起键盘", "Hide Keyboard"),
                     enabled = true,
                     onClick = onHideKeyboard,
                 )
@@ -1829,7 +1834,7 @@ private fun ToolbarHeadingAction(
             } else {
                 Icon(
                     imageVector = Icons.Filled.Title,
-                    contentDescription = "标题",
+                    contentDescription = tr("标题", "Heading"),
                     tint = tint,
                     modifier = Modifier.size(20.dp),
                 )

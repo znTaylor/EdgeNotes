@@ -106,6 +106,12 @@ android {
         // out once on first use, see NoteFonts.
         noCompress += listOf("html", "woff2")
     }
+
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
 }
 
 androidComponents {

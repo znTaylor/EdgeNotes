@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.createBitmap
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -110,7 +112,10 @@ fun PdfPreviewDialog(
         }.onSuccess {
             handle = it
         }.onFailure {
-            loadError = it.message ?: "无法解析该 PDF 文件（可能已加密或损坏）"
+            loadError = it.message ?: AppI18n.t(
+                "无法解析该 PDF 文件（可能已加密或损坏）",
+                "Unable to open this PDF (it may be encrypted or corrupted)",
+            )
         }
     }
 
@@ -132,15 +137,16 @@ fun PdfPreviewDialog(
                 TopAppBar(
                     navigationIcon = {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭")
+                            Icon(Icons.Default.Close, contentDescription = tr("关闭", "Close"))
                         }
                     },
                     title = {
                         Column {
                             Text(filename, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                             handle?.let { doc ->
+                                val safePage = currentPage.coerceIn(1, doc.pageCount.coerceAtLeast(1))
                                 Text(
-                                    "第 ${currentPage.coerceIn(1, doc.pageCount.coerceAtLeast(1))} / ${doc.pageCount} 页",
+                                    tr("第 $safePage / ${doc.pageCount} 页", "Page $safePage / ${doc.pageCount}"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -149,13 +155,13 @@ fun PdfPreviewDialog(
                     },
                     actions = {
                         IconButton(onClick = onOpenExternal) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "用其他应用打开")
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = tr("用其他应用打开", "Open with another app"))
                         }
                         IconButton(onClick = onShare) {
-                            Icon(Icons.Default.Share, contentDescription = "分享")
+                            Icon(Icons.Default.Share, contentDescription = tr("分享", "Share"))
                         }
                         IconButton(onClick = onSaveAs) {
-                            Icon(Icons.Default.Download, contentDescription = "保存到设备")
+                            Icon(Icons.Default.Download, contentDescription = tr("保存到设备", "Save to device"))
                         }
                     },
                 )
@@ -174,13 +180,13 @@ fun PdfPreviewDialog(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(loadError.orEmpty(), style = MaterialTheme.typography.bodyMedium)
-                        Button(onClick = onOpenExternal) { Text("用其他应用打开") }
+                        Button(onClick = onOpenExternal) { Text(tr("用其他应用打开", "Open with another app")) }
                     }
                     handle == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     else -> {
                         val doc = handle!!
                         if (doc.pageCount <= 0) {
-                            Text("PDF 没有可显示的页面", modifier = Modifier.align(Alignment.Center))
+                            Text(tr("PDF 没有可显示的页面", "This PDF has no displayable pages"), modifier = Modifier.align(Alignment.Center))
                         } else {
                             LazyColumn(
                                 state = listState,
@@ -256,7 +262,7 @@ private fun PdfPageCard(
         if (bmp != null && !bmp.isRecycled) {
             Image(
                 bitmap = bmp.asImageBitmap(),
-                contentDescription = "第 ${pageIndex + 1} 页",
+                contentDescription = tr("第 ${pageIndex + 1} 页", "Page ${pageIndex + 1}"),
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -264,7 +270,7 @@ private fun PdfPageCard(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator()
-                    Text("第 ${pageIndex + 1} 页", color = Color.Gray)
+                    Text(tr("第 ${pageIndex + 1} 页", "Page ${pageIndex + 1}"), color = Color.Gray)
                 }
             }
         }

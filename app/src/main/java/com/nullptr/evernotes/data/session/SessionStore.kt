@@ -6,6 +6,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.nullptr.evernotes.data.api.AuthUser
 import com.nullptr.evernotes.data.api.EdgeJson
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.ResolvedLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +37,9 @@ data class Session(
     /** Partition key for local data: one per instance and account. */
     val scope: String
         get() = if (isLocal) LOCAL_SCOPE else "${baseUrl.lowercase()}|${user.id}"
+
+    fun localizedDisplayName(lang: ResolvedLanguage = AppI18n.current()): String =
+        if (isLocal) (if (lang.isEnglish) "Local Notes" else "本地笔记") else (user.displayName ?: user.username)
 
     companion object {
         const val LOCAL_BASE_URL = "local://device"

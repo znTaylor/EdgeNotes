@@ -94,6 +94,7 @@ import com.nullptr.evernotes.data.ai.AiDraftCompletion
 import com.nullptr.evernotes.data.ai.AiDraftIncompleteReason
 import com.nullptr.evernotes.data.ai.AiSkill
 import com.nullptr.evernotes.data.ai.AiStreamEvent
+import com.nullptr.evernotes.data.ai.localizedFor
 import com.nullptr.evernotes.data.api.AiGenerateBody
 import com.nullptr.evernotes.data.api.AiModelConfig
 import com.nullptr.evernotes.data.api.AiPromptTemplate
@@ -106,16 +107,26 @@ import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.ui.common.ModernComposerBar
 import com.nullptr.evernotes.editor.AiEditorSelection
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 enum class AiApplyMode { Append, Replace }
 
-private enum class DraftViewMode(val label: String) {
-    Preview("预览"),
-    Diff("对比"),
-    Raw("原文"),
+private enum class DraftViewMode {
+    Preview,
+    Diff,
+    Raw,
+}
+
+@Composable
+private fun draftViewModeLabel(mode: DraftViewMode): String = when (mode) {
+    DraftViewMode.Preview -> tr("预览", "Preview")
+    DraftViewMode.Diff -> tr("对比", "Diff")
+    DraftViewMode.Raw -> tr("原文", "Raw")
 }
 
 private enum class ExtraParamDrawer {
@@ -161,33 +172,55 @@ private val NON_REPLACEABLE_ACTIONS = setOf(
     "continue-writing",
 )
 
-private val TARGET_LANGUAGES = listOf(
-    "en" to "英语",
-    "zh-CN" to "简体中文",
-    "zh-TW" to "繁体中文",
-    "ja" to "日语",
-    "ko" to "韩语",
-    "fr" to "法语",
-    "de" to "德语",
-    "es" to "西班牙语",
-    "pt" to "葡萄牙语",
-    "pl" to "波兰语",
+private val TARGET_LANGUAGE_CODES = listOf(
+    "en",
+    "zh-CN",
+    "zh-TW",
+    "ja",
+    "ko",
+    "fr",
+    "de",
+    "es",
+    "pt",
+    "pl",
 )
 
-private val TONE_OPTIONS = listOf(
-    "professional" to "专业严谨",
-    "friendly" to "友好亲切",
-    "casual" to "轻松自然",
-    "direct" to "直接干练",
+private val TONE_CODES = listOf(
+    "professional",
+    "friendly",
+    "casual",
+    "direct",
 )
 
-private fun targetLanguageLabel(code: String): String =
-    TARGET_LANGUAGES.firstOrNull { it.first == code }?.second ?: code
+@Composable
+private fun targetLanguageLabel(code: String): String = when (code) {
+    "en" -> tr("英语", "English")
+    "zh-CN" -> tr("简体中文", "Simplified Chinese")
+    "zh-TW" -> tr("繁体中文", "Traditional Chinese")
+    "ja" -> tr("日语", "Japanese")
+    "ko" -> tr("韩语", "Korean")
+    "fr" -> tr("法语", "French")
+    "de" -> tr("德语", "German")
+    "es" -> tr("西班牙语", "Spanish")
+    "pt" -> tr("葡萄牙语", "Portuguese")
+    "pl" -> tr("波兰语", "Polish")
+    else -> code
+}
 
+@Composable
+private fun toneLabel(code: String): String = when (code) {
+    "professional" -> tr("专业严谨", "Professional")
+    "friendly" -> tr("友好亲切", "Friendly")
+    "casual" -> tr("轻松自然", "Casual")
+    "direct" -> tr("直接干练", "Direct")
+    else -> code
+}
+
+@Composable
 private fun providerLabel(provider: String): String = when (provider) {
     "anthropic" -> "Anthropic"
     "google" -> "Gemini"
-    else -> "OpenAI 兼容"
+    else -> tr("OpenAI 兼容", "OpenAI-compatible")
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -209,6 +242,7 @@ fun AiAssistantSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val appLang = LocalAppLanguage.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val hasSelection = selection != null && (selection.markdown.isNotBlank() || selection.text.isNotBlank())
@@ -236,7 +270,9 @@ fun AiAssistantSheet(
     var showSkillsManager by remember { mutableStateOf(false) }
 
     val allSkills by container.aiSkills.skills.collectAsState()
-    val noteSkills = remember(allSkills) { allSkills.filter { it.enabled && it.supportsNoteAi() } }
+    val noteSkills = remember(allSkills, appLang) {
+        allSkills.filter { it.enabled && it.supportsNoteAi() }.map { it.localizedFor(appLang) }
+    }
 
     var lastLang by remember(session.scope) {
         mutableStateOf(container.uiPreferences.lastAiTargetLanguage(session.scope))
@@ -260,11 +296,11 @@ fun AiAssistantSheet(
         onDispose { activeJob?.cancel() }
     }
 
-    LaunchedEffect(session.scope, configReloadNonce) {
+    LaunchedEffect(session.scope, configReloadNonce, appLang) {
         settingsLoading = true
         settingsError = null
         val loadedSettings = runCatching { container.ai.loadSettings(session) }
-        val loadedPrompts = runCatching { container.ai.loadPrompts(session, "zh-CN") }
+        val loadedPrompts = runCatching { container.ai.loadPrompts(session, appLang.apiLocale) }
         loadedSettings
             .onSuccess { aiSettings = it }
             .onFailure { settingsError = describe(it) }
@@ -290,16 +326,23 @@ fun AiAssistantSheet(
         prompts.filter { it.origin == "custom" }
     }
 
-    val builtInActions = remember(promptsBySeed, lastLang) {
+    val lblSummarize = tr("摘要", "Summarize")
+    val lblImprove = tr("润色", "Polish")
+    val lblKeypoints = tr("提炼要点", "Key points")
+    val lblTodos = tr("提取待办", "Action items")
+    val lblShort = tr("精简", "Shorten")
+    val lblLong = tr("扩写", "Expand")
+    val lblContinue = tr("续写", "Continue")
+    val builtInActions = remember(promptsBySeed, appLang) {
         fun promptFor(action: String) = promptsBySeed[action]
         listOf(
-            AiQuickAction("summarize", "摘要", "summarize", promptFor("summarize")?.id, allowsReplace = false),
-            AiQuickAction("improve", "润色", "improve-writing", promptFor("improve-writing")?.id, allowsReplace = true),
-            AiQuickAction("keypoints", "提炼要点", "extract-key-points", promptFor("extract-key-points")?.id, allowsReplace = false),
-            AiQuickAction("todos", "提取待办", "extract-todos", promptFor("extract-todos")?.id, allowsReplace = false),
-            AiQuickAction("short", "精简", "make-shorter", promptFor("make-shorter")?.id, allowsReplace = true),
-            AiQuickAction("long", "扩写", "make-longer", promptFor("make-longer")?.id, allowsReplace = true),
-            AiQuickAction("continue", "续写", "continue-writing", promptFor("continue-writing")?.id, allowsReplace = false),
+            AiQuickAction("summarize", lblSummarize, "summarize", promptFor("summarize")?.id, allowsReplace = false),
+            AiQuickAction("improve", lblImprove, "improve-writing", promptFor("improve-writing")?.id, allowsReplace = true),
+            AiQuickAction("keypoints", lblKeypoints, "extract-key-points", promptFor("extract-key-points")?.id, allowsReplace = false),
+            AiQuickAction("todos", lblTodos, "extract-todos", promptFor("extract-todos")?.id, allowsReplace = false),
+            AiQuickAction("short", lblShort, "make-shorter", promptFor("make-shorter")?.id, allowsReplace = true),
+            AiQuickAction("long", lblLong, "make-longer", promptFor("make-longer")?.id, allowsReplace = true),
+            AiQuickAction("continue", lblContinue, "continue-writing", promptFor("continue-writing")?.id, allowsReplace = false),
         )
     }
 
@@ -336,7 +379,7 @@ fun AiAssistantSheet(
     ) {
         val requestContent = (sourceOverride ?: activeSource)
         if (requestContent.isBlank()) {
-            Toast.makeText(context, "当前内容为空，无法调用 AI", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, AppI18n.t("当前内容为空，无法调用 AI", "Content is empty; cannot run AI"), Toast.LENGTH_SHORT).show()
             return
         }
         activeJob?.cancel()
@@ -368,7 +411,7 @@ fun AiAssistantSheet(
         val body = AiGenerateBody(
             action = action,
             promptId = promptId,
-            locale = "zh-CN",
+            locale = appLang.apiLocale,
             title = noteTitle,
             contentMarkdown = requestContent,
             stream = true,
@@ -399,7 +442,10 @@ fun AiAssistantSheet(
                         }
                         is AiStreamEvent.Error -> {
                             val errMsg = if (event.code == "ai_stream_interrupted") {
-                                "连接在生成完成前中断，已保留已生成内容。"
+                                AppI18n.t(
+                                    "连接在生成完成前中断，已保留已生成内容。",
+                                    "Connection interrupted before completion; partial output kept.",
+                                )
                             } else {
                                 event.message
                             }
@@ -459,7 +505,11 @@ fun AiAssistantSheet(
     fun requestTagSuggestions() {
         val bodySource = noteMarkdown.ifBlank { activeSource }
         if (noteTitle.isBlank() && bodySource.isBlank()) {
-            Toast.makeText(context, "笔记标题和正文为空，无法推荐标签", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                AppI18n.t("笔记标题和正文为空，无法推荐标签", "Title and body are empty; cannot suggest tags"),
+                Toast.LENGTH_SHORT,
+            ).show()
             return
         }
         tagSuggestLoading = true
@@ -472,13 +522,13 @@ fun AiAssistantSheet(
                         title = noteTitle,
                         contentMarkdown = bodySource,
                         currentTags = currentTags,
-                        locale = "zh-CN",
+                        locale = appLang.apiLocale,
                     ),
                 )
             }.onSuccess { list ->
                 suggestedTags = list
                 if (list.isEmpty()) {
-                    tagSuggestError = "暂无新的标签建议"
+                    tagSuggestError = AppI18n.t("暂无新的标签建议", "No new tag suggestions")
                 }
             }.onFailure {
                 tagSuggestError = describe(it)
@@ -520,7 +570,7 @@ fun AiAssistantSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "AI 助手",
+                    text = tr("AI 助手", "AI Assistant"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -532,7 +582,7 @@ fun AiAssistantSheet(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Forum,
-                            contentDescription = "AI 伴侣",
+                            contentDescription = tr("AI 伴侣", "AI Companion"),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp),
                         )
@@ -558,7 +608,7 @@ fun AiAssistantSheet(
                             }
                             Text(
                                 text = activeModel?.second?.displayName
-                                    ?: if (settingsLoading) "加载模型…" else "未配置模型",
+                                    ?: if (settingsLoading) tr("加载模型…", "Loading models…") else tr("未配置模型", "No model configured"),
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -567,7 +617,7 @@ fun AiAssistantSheet(
                             if (selectableModels.isNotEmpty()) {
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = "切换模型",
+                                    contentDescription = tr("切换模型", "Switch model"),
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -604,10 +654,18 @@ fun AiAssistantSheet(
                                             runCatching { container.ai.switchDefaultModel(session, model.id) }
                                                 .onSuccess { updated ->
                                                     aiSettings = updated
-                                                    Toast.makeText(context, "已切换为 ${model.displayName}", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(
+                                                        context,
+                                                        AppI18n.t("已切换为 ${model.displayName}", "Switched to ${model.displayName}"),
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
                                                 }
                                                 .onFailure {
-                                                    Toast.makeText(context, "切换模型失败：${describe(it)}", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(
+                                                        context,
+                                                        AppI18n.t("切换模型失败：${describe(it)}", "Failed to switch model: ${describe(it)}"),
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
                                                 }
                                             switchingModel = false
                                         }
@@ -625,12 +683,12 @@ fun AiAssistantSheet(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        text = "AI 设置读取失败：${settingsError.orEmpty()}",
+                        text = tr("AI 设置读取失败：${settingsError.orEmpty()}", "Failed to load AI settings: ${settingsError.orEmpty()}"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { configReloadNonce += 1 }) { Text("重试") }
+                    TextButton(onClick = { configReloadNonce += 1 }) { Text(tr("重试", "Retry")) }
                 }
             }
 
@@ -656,14 +714,18 @@ fun AiAssistantSheet(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = if (useSelection) "已选内容 · ${selectionChars} 字" else "当前范围：整篇笔记（已保留选区）",
+                                text = if (useSelection) {
+                                    tr("已选内容 · ${selectionChars} 字", "Selected · $selectionChars chars")
+                                } else {
+                                    tr("当前范围：整篇笔记（已保留选区）", "Scope: Full note (selection kept)")
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (useSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
-                                text = if (useSelection) "改用整篇" else "切回选中",
+                                text = if (useSelection) tr("改用整篇", "Use full note") else tr("切回选中", "Use selection"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Medium,
@@ -723,18 +785,19 @@ fun AiAssistantSheet(
                     )
                 }
                 item(key = "translate_quick") {
+                    val targetName = targetLanguageLabel(lastLang)
+                    val quickTranslateLabel = tr("译为$targetName", "Translate to $targetName")
                     AssistChip(
                         onClick = {
-                            val label = "译为${targetLanguageLabel(lastLang)}"
                             startGeneration(
-                                label = label,
+                                label = quickTranslateLabel,
                                 action = "translate",
                                 promptId = promptsBySeed["translate"]?.id,
                                 targetLanguage = lastLang,
                                 allowsReplace = true,
                             )
                         },
-                        label = { Text("译为${targetLanguageLabel(lastLang)}") },
+                        label = { Text(quickTranslateLabel) },
                     )
                 }
                 item(key = "translate_pick") {
@@ -744,7 +807,7 @@ fun AiAssistantSheet(
                             pendingParamAction = null
                             paramDrawer = if (paramDrawer == ExtraParamDrawer.Language) ExtraParamDrawer.None else ExtraParamDrawer.Language
                         },
-                        label = { Text("翻译 ▾") },
+                        label = { Text(tr("翻译 ▾", "Translate ▾")) },
                     )
                 }
                 item(key = "tone_pick") {
@@ -754,7 +817,7 @@ fun AiAssistantSheet(
                             pendingParamAction = null
                             paramDrawer = if (paramDrawer == ExtraParamDrawer.Tone) ExtraParamDrawer.None else ExtraParamDrawer.Tone
                         },
-                        label = { Text("改语气 ▾") },
+                        label = { Text(tr("改语气 ▾", "Tone ▾")) },
                     )
                 }
                 items(customPrompts, key = { "prompt_${it.id}" }) { prompt ->
@@ -790,14 +853,17 @@ fun AiAssistantSheet(
                     )
                 }
                 items(noteSkills, key = { "skill_${it.id}" }) { skill ->
+                    val skillRunLabel = tr("技能：${skill.name}", "Skill: ${skill.name}")
+                    val fallbackInstruction = tr(
+                        "请严格按照「${skill.name}」技能规范处理当前笔记内容。",
+                        "Process the current note strictly according to the \"${skill.name}\" skill instructions.",
+                    )
                     AssistChip(
                         onClick = {
                             startGeneration(
-                                label = "技能：${skill.name}",
+                                label = skillRunLabel,
                                 action = "custom",
-                                instruction = skill.defaultPrompt.ifBlank {
-                                    "请严格按照「${skill.name}」技能规范处理当前笔记内容。"
-                                },
+                                instruction = skill.defaultPrompt.ifBlank { fallbackInstruction },
                                 activeSkill = skill,
                                 allowsReplace = true,
                             )
@@ -819,7 +885,7 @@ fun AiAssistantSheet(
                                 Icon(Icons.Default.Tag, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                         },
-                        label = { Text("推荐标签") },
+                        label = { Text(tr("推荐标签", "Suggest tags")) },
                     )
                 }
                 item(key = "manage_prompts") {
@@ -828,7 +894,7 @@ fun AiAssistantSheet(
                         leadingIcon = {
                             Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
-                        label = { Text("管理提示词") },
+                        label = { Text(tr("管理提示词", "Prompts")) },
                     )
                 }
                 item(key = "manage_skills") {
@@ -837,7 +903,7 @@ fun AiAssistantSheet(
                         leadingIcon = {
                             Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
-                        label = { Text("管理技能") },
+                        label = { Text(tr("管理技能", "Skills")) },
                     )
                 }
             }
@@ -849,14 +915,17 @@ fun AiAssistantSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (paramDrawer == ExtraParamDrawer.Language) {
-                        items(TARGET_LANGUAGES, key = { it.first }) { (code, name) ->
+                        items(TARGET_LANGUAGE_CODES, key = { it }) { code ->
+                            val name = targetLanguageLabel(code)
+                            val customPendingLabel = pendingParamAction?.let { "${it.label} ($name)" }
+                            val translateLabel = tr("译为$name", "Translate to $name")
                             FilterChip(
                                 selected = code == lastLang,
                                 onClick = {
                                     val custom = pendingParamAction
                                     if (custom != null) {
                                         startGeneration(
-                                            label = "${custom.label} ($name)",
+                                            label = customPendingLabel ?: "${custom.label} ($name)",
                                             action = custom.action,
                                             promptId = custom.promptId,
                                             targetLanguage = code,
@@ -864,7 +933,7 @@ fun AiAssistantSheet(
                                         )
                                     } else {
                                         startGeneration(
-                                            label = "译为$name",
+                                            label = translateLabel,
                                             action = "translate",
                                             promptId = promptsBySeed["translate"]?.id,
                                             targetLanguage = code,
@@ -876,13 +945,16 @@ fun AiAssistantSheet(
                             )
                         }
                     } else if (paramDrawer == ExtraParamDrawer.Tone) {
-                        items(TONE_OPTIONS, key = { it.first }) { (code, name) ->
+                        items(TONE_CODES, key = { it }) { code ->
+                            val name = toneLabel(code)
+                            val customPendingLabel = pendingParamAction?.let { "${it.label} ($name)" }
+                            val toneRunLabel = tr("语气：$name", "Tone: $name")
                             AssistChip(
                                 onClick = {
                                     val custom = pendingParamAction
                                     if (custom != null) {
                                         startGeneration(
-                                            label = "${custom.label} ($name)",
+                                            label = customPendingLabel ?: "${custom.label} ($name)",
                                             action = custom.action,
                                             promptId = custom.promptId,
                                             tone = code,
@@ -890,7 +962,7 @@ fun AiAssistantSheet(
                                         )
                                     } else {
                                         startGeneration(
-                                            label = "语气：$name",
+                                            label = toneRunLabel,
                                             action = "change-tone",
                                             promptId = promptsBySeed["change-tone"]?.id,
                                             tone = code,
@@ -924,13 +996,13 @@ fun AiAssistantSheet(
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "推荐标签（点击添加到笔记）",
+                                    text = tr("推荐标签（点击添加到笔记）", "Suggested tags (tap to add)"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f),
                                 )
                                 TextButton(onClick = { suggestedTags = emptyList(); tagSuggestError = null }) {
-                                    Text("收起")
+                                    Text(tr("收起", "Hide"))
                                 }
                             }
                             FlowRow(
@@ -955,8 +1027,8 @@ fun AiAssistantSheet(
                                         },
                                         label = {
                                             Text(
-                                                if (suggestion.existing) "#${suggestion.name} · 已有"
-                                                else "#${suggestion.name} · 新标签",
+                                                if (suggestion.existing) tr("#${suggestion.name} · 已有", "#${suggestion.name} · Existing")
+                                                else tr("#${suggestion.name} · 新标签", "#${suggestion.name} · New"),
                                             )
                                         },
                                     )
@@ -998,19 +1070,22 @@ fun AiAssistantSheet(
                                 )
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    text = "尚未配置可用 AI 模型",
+                                    text = tr("尚未配置可用 AI 模型", "No AI model configured"),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    text = "请先在 EdgeEver 网页端「设置 → 模型与代理」中添加并启用模型，配置会自动同步到这里。",
+                                    text = tr(
+                                        "请先在 EdgeEver 网页端「设置 → 模型与代理」中添加并启用模型，配置会自动同步到这里。",
+                                        "Add and enable an AI model in EdgeEver Web under Settings → Models & Providers; it will sync here automatically.",
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 OutlinedButton(onClick = { configReloadNonce += 1 }) {
-                                    Text("重新检测")
+                                    Text(tr("重新检测", "Check again"))
                                 }
                             }
                         }
@@ -1026,14 +1101,23 @@ fun AiAssistantSheet(
                                 .align(Alignment.Center),
                         ) {
                             Text(
-                                text = "点击上方快捷按钮立即生成",
+                                text = tr("点击上方快捷按钮立即生成", "Tap a quick action above to generate"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Medium,
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = if (useSelection) "当前针对已选中的 $selectionChars 字进行处理，结果支持预览、对比、多版本切换与一键撤销。"
-                                else "当前针对整篇笔记进行处理，支持摘要、润色、翻译、微调对比与一键撤销。",
+                                text = if (useSelection) {
+                                    tr(
+                                        "当前针对已选中的 $selectionChars 字进行处理，结果支持预览、对比、多版本切换与一键撤销。",
+                                        "Processing $selectionChars selected characters. Supports preview, diff, draft versions, and one-tap undo.",
+                                    )
+                                } else {
+                                    tr(
+                                        "当前针对整篇笔记进行处理，支持摘要、润色、翻译、微调对比与一键撤销。",
+                                        "Processing the entire note. Supports summarize, polish, translate, refine with diff, and one-tap undo.",
+                                    )
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1058,7 +1142,7 @@ fun AiAssistantSheet(
                                                 index = idx,
                                                 count = DraftViewMode.entries.size,
                                             ),
-                                            label = { Text(mode.label, maxLines = 1) },
+                                            label = { Text(draftViewModeLabel(mode), maxLines = 1) },
                                         )
                                     }
                                 }
@@ -1073,7 +1157,7 @@ fun AiAssistantSheet(
                                             },
                                             modifier = Modifier.size(30.dp),
                                         ) {
-                                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一版本")
+                                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = tr("上一版本", "Previous version"))
                                         }
                                         Text(
                                             text = "${activeIndex + 1}/${versions.size}",
@@ -1087,7 +1171,7 @@ fun AiAssistantSheet(
                                             },
                                             modifier = Modifier.size(30.dp),
                                         ) {
-                                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "下一版本")
+                                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = tr("下一版本", "Next version"))
                                         }
                                     }
                                 }
@@ -1099,7 +1183,7 @@ fun AiAssistantSheet(
                                     ) {
                                         Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("停止")
+                                        Text(tr("停止", "Stop"))
                                     }
                                 }
                             }
@@ -1118,7 +1202,9 @@ fun AiAssistantSheet(
                                 )
                                 if (activeDraft.generating) {
                                     CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                                    val progressLabel = activeDraft.progress?.let { (p, total) -> "分段 $p/$total" } ?: "生成中…"
+                                    val progressLabel = activeDraft.progress?.let { (p, total) ->
+                                        tr("分段 $p/$total", "Part $p/$total")
+                                    } ?: tr("生成中…", "Generating…")
                                     Text(
                                         text = progressLabel,
                                         style = MaterialTheme.typography.labelSmall,
@@ -1131,7 +1217,7 @@ fun AiAssistantSheet(
                                         color = MaterialTheme.colorScheme.secondaryContainer,
                                     ) {
                                         Text(
-                                            text = "经服务端中继",
+                                            text = tr("经服务端中继", "Via server relay"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1143,14 +1229,29 @@ fun AiAssistantSheet(
                             val incompleteReason = if (!activeDraft.generating) activeDraft.completion.incompleteReason() else null
                             if (!activeDraft.generating && activeDraft.text.isNotBlank() && incompleteReason != null) {
                                 val notice = when {
-                                    incompleteReason == AiDraftIncompleteReason.Truncated && activeDraft.completion.incompleteParts.isNotEmpty() ->
-                                        "第 ${activeDraft.completion.incompleteParts.joinToString("、")} 部分未完整生成并已保留原文，仅支持复制或追加。"
+                                    incompleteReason == AiDraftIncompleteReason.Truncated && activeDraft.completion.incompleteParts.isNotEmpty() -> {
+                                        val zhParts = activeDraft.completion.incompleteParts.joinToString("、")
+                                        val enParts = activeDraft.completion.incompleteParts.joinToString(", ")
+                                        tr(
+                                            "第 $zhParts 部分未完整生成并已保留原文，仅支持复制或追加。",
+                                            "Part $enParts did not finish and kept original text; only Copy or Append is allowed.",
+                                        )
+                                    }
                                     incompleteReason == AiDraftIncompleteReason.Truncated ->
-                                        "生成已达到模型输出长度上限，为避免内容丢失已禁用「替换」。"
+                                        tr(
+                                            "生成已达到模型输出长度上限，为避免内容丢失已禁用「替换」。",
+                                            "Output reached the model's length limit. Replace is disabled to prevent data loss.",
+                                        )
                                     incompleteReason == AiDraftIncompleteReason.Stopped ->
-                                        "已手动停止生成，可继续微调、复制或追加，已禁用「替换」。"
+                                        tr(
+                                            "已手动停止生成，可继续微调、复制或追加，已禁用「替换」。",
+                                            "Generation stopped. You can refine, copy, or append; Replace is disabled.",
+                                        )
                                     else ->
-                                        "生成未正常完成，为防止丢失原文已禁用「替换」。"
+                                        tr(
+                                            "生成未正常完成，为防止丢失原文已禁用「替换」。",
+                                            "Generation did not finish cleanly. Replace is disabled to prevent data loss.",
+                                        )
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
@@ -1204,7 +1305,7 @@ fun AiAssistantSheet(
                                         ) {
                                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                             Spacer(Modifier.width(10.dp))
-                                            Text("正在连接模型并流式生成…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(tr("正在连接模型并流式生成…", "Connecting and streaming…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                     viewMode == DraftViewMode.Preview -> {
@@ -1239,7 +1340,7 @@ fun AiAssistantSheet(
                 customInput = ""
                 if (refineTarget != null) {
                     startGeneration(
-                        label = "微调：$prompt",
+                        label = AppI18n.t("微调：$prompt", "Refine: $prompt"),
                         action = "custom",
                         instruction = prompt,
                         allowsReplace = refineTarget.allowsReplace,
@@ -1248,7 +1349,7 @@ fun AiAssistantSheet(
                     )
                 } else {
                     startGeneration(
-                        label = "自定义：$prompt",
+                        label = AppI18n.t("自定义：$prompt", "Custom: $prompt"),
                         action = "custom",
                         instruction = prompt,
                         allowsReplace = true,
@@ -1258,8 +1359,11 @@ fun AiAssistantSheet(
             ModernComposerBar(
                 value = customInput,
                 onValueChange = { customInput = it },
-                placeholder = if (refineTarget != null) "继续微调当前草稿，如：再精简一半…"
-                else "输入自定义要求，如：整理成周报…",
+                placeholder = if (refineTarget != null) {
+                    tr("继续微调当前草稿，如：再精简一半…", "Refine this draft, e.g. make it half as long…")
+                } else {
+                    tr("输入自定义要求，如：整理成周报…", "Enter custom instruction, e.g. turn into a weekly report…")
+                },
                 onSend = { submitCustomPrompt() },
                 streaming = activeDraft?.generating == true,
                 onStop = { stopGeneration() },
@@ -1284,7 +1388,7 @@ fun AiAssistantSheet(
                         ) {
                             Icon(
                                 Icons.Default.Refresh,
-                                contentDescription = "重新生成",
+                                contentDescription = tr("重新生成", "Regenerate"),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -1310,15 +1414,20 @@ fun AiAssistantSheet(
                     OutlinedButton(
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("EdgeNotes AI 草稿", cleanDraft))
-                            Toast.makeText(context, "已复制草稿", Toast.LENGTH_SHORT).show()
+                            cm?.setPrimaryClip(
+                                ClipData.newPlainText(
+                                    AppI18n.t("EdgeNotes AI 草稿", "EdgeNotes AI Draft"),
+                                    cleanDraft,
+                                ),
+                            )
+                            Toast.makeText(context, AppI18n.t("已复制草稿", "Draft copied"), Toast.LENGTH_SHORT).show()
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("复制", maxLines = 1)
+                        Text(tr("复制", "Copy"), maxLines = 1)
                     }
                     OutlinedButton(
                         enabled = canMutateMemo,
@@ -1327,7 +1436,7 @@ fun AiAssistantSheet(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("追加", maxLines = 1)
+                        Text(tr("追加", "Append"), maxLines = 1)
                     }
                     Button(
                         enabled = replaceEnabled,
@@ -1336,7 +1445,7 @@ fun AiAssistantSheet(
                     ) {
                         Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("替换", maxLines = 1)
+                        Text(tr("替换", "Replace"), maxLines = 1)
                     }
                     TextButton(
                         onClick = { onSaveAsNewNote(cleanDraft, activeDraft.label) },
@@ -1344,7 +1453,7 @@ fun AiAssistantSheet(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.NoteAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("存为新笔记", maxLines = 1)
+                        Text(tr("存为新笔记", "Save as note"), maxLines = 1)
                     }
                 }
             }

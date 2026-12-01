@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
 import com.nullptr.evernotes.editor.ResourceDocumentCodec
+import com.nullptr.evernotes.i18n.AppI18n
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.ceil
@@ -115,7 +116,7 @@ object MindMapExporter {
 
             FileOutputStream(file).use { out ->
                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                    "无法编码思维导图 PNG"
+                    AppI18n.t("无法编码思维导图 PNG", "Failed to encode mind map PNG")
                 }
             }
             return file
@@ -168,7 +169,7 @@ object MindMapExporter {
         title: String,
     ) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val subject = title.trim().ifEmpty { "思维导图" }
+        val subject = title.trim().ifEmpty { AppI18n.t("思维导图", "Mind Map") }
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -176,7 +177,7 @@ object MindMapExporter {
             clipData = ClipData.newUri(context.contentResolver, subject, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(sendIntent, "分享思维导图").apply {
+        val chooser = Intent.createChooser(sendIntent, AppI18n.t("分享思维导图", "Share Mind Map")).apply {
             if (context !is Activity) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -307,7 +308,10 @@ object MindMapExporter {
             val availTextWidth = availableTextWidth(box)
             val maxTextHeight = availableTextHeight(box)
 
-            val rawTitle = box.title.ifBlank { if (box.isRoot) "中心主题" else "空白节点" }
+            val rawTitle = box.title.ifBlank {
+                if (box.isRoot) AppI18n.t("中心主题", "Central Topic")
+                else AppI18n.t("空白节点", "Empty Node")
+            }
             val isChecked = !box.isRoot && box.taskState == OutlineTaskState.Checked
             val baseTitleColor = when {
                 box.isRoot -> palette.rootTextColor

@@ -1,11 +1,22 @@
 package com.nullptr.evernotes.outliner
 
+import com.nullptr.evernotes.i18n.AppI18n
+
 /**
  * Expansion direction for [MindMapLayout.compute].
  */
-enum class MindMapDirection(val label: String) {
-    RightOnly("向右"),
-    BalancedBothSides("双侧"),
+enum class MindMapDirection {
+    RightOnly,
+    BalancedBothSides,
+    ;
+
+    val label: String
+        get() = localizedLabel()
+
+    fun localizedLabel(): String = when (this) {
+        RightOnly -> AppI18n.t("向右", "Right")
+        BalancedBothSides -> AppI18n.t("双侧", "Balanced")
+    }
 }
 
 /**
@@ -159,7 +170,7 @@ object MindMapLayout {
             )
             topBranches = zoomedNode.children
         } else {
-            val effectiveTitle = rootTitle.trim().ifEmpty { "中心主题" }
+            val effectiveTitle = rootTitle.trim().ifEmpty { AppI18n.t("中心主题", "Central Topic") }
             rootNode = createLayoutNode(
                 nodeId = MindMapMetrics.SYNTHETIC_ROOT_ID,
                 title = effectiveTitle,

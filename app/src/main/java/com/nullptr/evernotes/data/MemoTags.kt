@@ -2,6 +2,7 @@ package com.nullptr.evernotes.data
 
 import com.nullptr.evernotes.data.api.EdgeJson
 import com.nullptr.evernotes.data.api.TagSummary
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.serialization.Serializable
 
 /**
@@ -74,9 +75,9 @@ object MemoTags {
     }
 
     fun formatRevisionActor(createdBy: String): String = when {
-        createdBy.startsWith("user:") -> "用户"
-        createdBy.startsWith("agent:") -> "助手"
-        createdBy.isBlank() -> "系统"
+        createdBy.startsWith("user:") -> AppI18n.t("用户", "User")
+        createdBy.startsWith("agent:") -> AppI18n.t("助手", "Assistant")
+        createdBy.isBlank() -> AppI18n.t("系统", "System")
         else -> createdBy
     }
 }

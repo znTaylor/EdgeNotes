@@ -40,9 +40,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nullptr.evernotes.data.LocalWorkspaceRules
 import com.nullptr.evernotes.data.NotebookNode
 import com.nullptr.evernotes.data.NotesRepository
 import com.nullptr.evernotes.data.api.Notebook
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,6 +56,7 @@ fun NotebookPickerSheet(
     onSelect: (Notebook) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val lang = LocalAppLanguage.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var search by remember { mutableStateOf("") }
 
@@ -67,13 +71,16 @@ fun NotebookPickerSheet(
     }
     var expanded by remember(notebooks, selectedNotebookId) { mutableStateOf(initialExpanded) }
 
-    val visibleNodes = remember(notebooks, expanded, search) {
+    val visibleNodes = remember(notebooks, expanded, search, lang) {
         val trimmed = search.trim()
         if (trimmed.isEmpty()) {
             NotesRepository.flattenTree(notebooks, expanded)
         } else {
             notebooks
-                .filter { it.name.contains(trimmed, ignoreCase = true) }
+                .filter {
+                    LocalWorkspaceRules.displayNotebookName(it, lang).contains(trimmed, ignoreCase = true) ||
+                        it.name.contains(trimmed, ignoreCase = true)
+                }
                 .map { NotebookNode(it, depth = 0, hasChildren = false) }
         }
     }
@@ -100,14 +107,14 @@ fun NotebookPickerSheet(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "关闭")
+                    Icon(Icons.Default.Close, contentDescription = tr("关闭", "Close"))
                 }
             }
 
             ModernSearchField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = "搜索笔记本",
+                placeholder = tr("搜索笔记本", "Search notebooks"),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -123,7 +130,7 @@ fun NotebookPickerSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "没有匹配的笔记本",
+                        tr("没有匹配的笔记本", "No matching notebooks"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -168,7 +175,7 @@ fun NotebookPickerSheet(
                                     ) {
                                         Icon(
                                             if (isExpanded) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                            contentDescription = if (isExpanded) "折叠" else "展开",
+                                            contentDescription = if (isExpanded) tr("折叠", "Collapse") else tr("展开", "Expand"),
                                         )
                                     }
                                 } else {
@@ -182,7 +189,7 @@ fun NotebookPickerSheet(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    node.notebook.name,
+                                    LocalWorkspaceRules.displayNotebookName(node.notebook, lang),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
@@ -197,7 +204,7 @@ fun NotebookPickerSheet(
                                     Spacer(Modifier.width(8.dp))
                                     Icon(
                                         Icons.Default.Check,
-                                        contentDescription = "已选中",
+                                        contentDescription = tr("已选中", "Selected"),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp),
                                     )

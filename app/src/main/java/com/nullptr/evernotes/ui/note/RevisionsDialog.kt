@@ -61,6 +61,8 @@ import com.nullptr.evernotes.data.api.MemoDetail
 import com.nullptr.evernotes.data.api.MemoRevision
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.displayTitle
 import com.nullptr.evernotes.ui.common.formatRelative
 import com.nullptr.evernotes.ui.theme.LocalNoteFontFamily
@@ -78,6 +80,7 @@ fun RevisionsDialog(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val appLang = LocalAppLanguage.current
     var reloadNonce by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var restoring by remember { mutableStateOf(false) }
@@ -115,9 +118,9 @@ fun RevisionsDialog(
                 TopAppBar(
                     title = {
                         Column {
-                            Text("版本历史", maxLines = 1)
+                            Text(tr("版本历史", "Revision History"), maxLines = 1)
                             Text(
-                                displayTitle(memoTitle),
+                                displayTitle(memoTitle, lang = appLang),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -130,10 +133,10 @@ fun RevisionsDialog(
                             enabled = !loading && !restoring,
                             onClick = { reloadNonce += 1 },
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "刷新")
+                            Icon(Icons.Default.Refresh, contentDescription = tr("刷新", "Refresh"))
                         }
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭")
+                            Icon(Icons.Default.Close, contentDescription = tr("关闭", "Close"))
                         }
                     },
                 )
@@ -156,17 +159,21 @@ fun RevisionsDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                selected?.let { "版本 ${it.revision}" } ?: "未选择历史版本",
+                                selected?.let { tr("版本 ${it.revision}", "Version ${it.revision}") }
+                                    ?: tr("未选择历史版本", "No version selected"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
                                 if (isDeleted) {
-                                    "请先将笔记从回收站恢复，再还原历史版本"
+                                    tr(
+                                        "请先将笔记从回收站恢复，再还原历史版本",
+                                        "Restore this note from trash before restoring a revision",
+                                    )
                                 } else if (selected != null) {
-                                    "${formatRelative(selected.createdAt)} · ${MemoTags.formatRevisionActor(selected.createdBy)}"
+                                    "${formatRelative(selected.createdAt, lang = appLang)} · ${MemoTags.formatRevisionActor(selected.createdBy)}"
                                 } else {
-                                    "选择下方时间线记录以预览或恢复"
+                                    tr("选择下方时间线记录以预览或恢复", "Select a revision below to preview or restore")
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -184,7 +191,7 @@ fun RevisionsDialog(
                                     Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (restoring) "恢复中" else "恢复该版本")
+                                Text(if (restoring) tr("恢复中", "Restoring") else tr("恢复该版本", "Restore"))
                             }
                         }
                     }
@@ -197,7 +204,7 @@ fun RevisionsDialog(
 
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "历史记录",
+                    tr("历史记录", "Timeline"),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -224,11 +231,15 @@ fun RevisionsDialog(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.padding(20.dp),
                             ) {
-                                Text("加载历史版本失败", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                                Text(
+                                    tr("加载历史版本失败", "Failed to load revisions"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
                                 Spacer(Modifier.height(4.dp))
                                 Text(error.orEmpty(), style = MaterialTheme.typography.bodySmall)
                                 Spacer(Modifier.height(8.dp))
-                                TextButton(onClick = { reloadNonce += 1 }) { Text("重试") }
+                                TextButton(onClick = { reloadNonce += 1 }) { Text(tr("重试", "Retry")) }
                             }
                         }
                     }
@@ -239,7 +250,7 @@ fun RevisionsDialog(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Box(Modifier.padding(24.dp), contentAlignment = Alignment.Center) {
-                                Text("暂无历史版本", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(tr("暂无历史版本", "No revisions yet"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -264,13 +275,13 @@ fun RevisionsDialog(
                                 ) {
                                     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                         Text(
-                                            "版本 ${rev.revision}",
+                                            tr("版本 ${rev.revision}", "Version ${rev.revision}"),
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                         )
                                         Text(
-                                            "${formatRelative(rev.createdAt)} · ${MemoTags.formatRevisionActor(rev.createdBy)}",
+                                            "${formatRelative(rev.createdAt, lang = appLang)} · ${MemoTags.formatRevisionActor(rev.createdBy)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (active) {
                                                 MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
@@ -285,7 +296,7 @@ fun RevisionsDialog(
 
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            "内容预览",
+                            tr("内容预览", "Preview"),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -308,7 +319,7 @@ fun RevisionsDialog(
                                             .padding(14.dp),
                                     ) {
                                         Text(
-                                            displayTitle(selected.title),
+                                            displayTitle(selected.title, lang = appLang),
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             fontFamily = LocalNoteFontFamily.current,
@@ -329,7 +340,7 @@ fun RevisionsDialog(
                                         }
                                         HorizontalDivider(Modifier.padding(vertical = 10.dp))
                                         Text(
-                                            selected.contentMarkdown.ifBlank { "（空笔记）" },
+                                            selected.contentMarkdown.ifBlank { tr("（空笔记）", "(Empty note)") },
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontFamily = LocalNoteFontFamily.current,
                                         )
@@ -346,8 +357,15 @@ fun RevisionsDialog(
     confirmRestore?.let { target ->
         AlertDialog(
             onDismissRequest = { confirmRestore = null },
-            title = { Text("恢复到版本 ${target.revision}？") },
-            text = { Text("当前内容会被这个历史版本替换，恢复后仍会产生新的历史记录。") },
+            title = { Text(tr("恢复到版本 ${target.revision}？", "Restore to version ${target.revision}?")) },
+            text = {
+                Text(
+                    tr(
+                        "当前内容会被这个历史版本替换，恢复后仍会产生新的历史记录。",
+                        "Current content will be replaced with this revision. A new revision will still be created.",
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmRestore = null
@@ -365,10 +383,10 @@ fun RevisionsDialog(
                                 restoreError = describe(it)
                             }
                     }
-                }) { Text("恢复") }
+                }) { Text(tr("恢复", "Restore")) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmRestore = null }) { Text("取消") }
+                TextButton(onClick = { confirmRestore = null }) { Text(tr("取消", "Cancel")) }
             },
         )
     }

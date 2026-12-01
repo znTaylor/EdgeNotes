@@ -9,6 +9,7 @@ import com.nullptr.evernotes.data.api.CompanionTurn
 import com.nullptr.evernotes.data.api.CompanionTurnFocus
 import com.nullptr.evernotes.data.api.CompanionTurnInput
 import com.nullptr.evernotes.data.session.Session
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -72,7 +73,7 @@ class CompanionService(
                     useMemory = useMemory,
                     allowNotes = allowNotes,
                     allowWrites = allowWrites,
-                    locale = "zh-CN",
+                    locale = AppI18n.apiLocale,
                     focus = focus,
                 ),
             )
@@ -93,7 +94,7 @@ class CompanionService(
             throw c
         } catch (e: Exception) {
             val code = (e as? com.nullptr.evernotes.data.api.ApiException)?.code ?: "companion_failed"
-            val msg = AiDirectClient.redactError(e.message ?: "AI 伴侣不可用，请稍后重试")
+            val msg = AiDirectClient.redactError(e.message ?: AppI18n.t("AI 伴侣不可用，请稍后重试", "AI Companion is unavailable. Please try again later."))
             send(CompanionStreamEvent.Error(code, msg))
         }
     }.flowOn(Dispatchers.IO)
@@ -124,7 +125,7 @@ class CompanionService(
             throw c
         } catch (e: Exception) {
             val code = (e as? com.nullptr.evernotes.data.api.ApiException)?.code ?: "companion_failed"
-            val msg = AiDirectClient.redactError(e.message ?: "继续任务失败")
+            val msg = AiDirectClient.redactError(e.message ?: AppI18n.t("继续任务失败", "Failed to resume task"))
             send(CompanionStreamEvent.Error(code, msg))
         }
     }.flowOn(Dispatchers.IO)

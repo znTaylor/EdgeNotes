@@ -5,6 +5,7 @@ import com.nullptr.evernotes.data.api.ApiException
 import com.nullptr.evernotes.data.api.EdgeJson
 import com.nullptr.evernotes.data.api.await
 import com.nullptr.evernotes.data.session.Session
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,7 +50,7 @@ class SpeechTranscriptionService(
         file: File,
         mimeType: String = "audio/mp4",
     ): TranscriptionResult {
-        require(file.isFile && file.length() > 0L) { "录音文件为空或不存在" }
+        require(file.isFile && file.length() > 0L) { AppI18n.t("录音文件为空或不存在", "Recording file is empty or does not exist") }
         val api = clientFor(session)
         val settings = api.getAiTranscriptionSettings()
         val provider = settings.providers.firstOrNull { p ->
@@ -60,7 +61,10 @@ class SpeechTranscriptionService(
             throw ApiException(
                 status = 409,
                 code = "ai_transcription_not_configured",
-                message = "尚未在 EdgeEver 网页端配置可用的语音识别模型",
+                message = AppI18n.t(
+                    "尚未在 EdgeEver 网页端配置可用的语音识别模型",
+                    "No speech transcription model is configured on EdgeEver web yet",
+                ),
             )
         }
         val apiKey = api.getAiTranscriptionDirectCredential(provider.id)
@@ -81,7 +85,7 @@ class SpeechTranscriptionService(
         localFile: File,
         mimeType: String,
     ): TranscriptionResult {
-        require(localFile.isFile && localFile.length() > 0L) { "附件文件为空或不可读" }
+        require(localFile.isFile && localFile.length() > 0L) { AppI18n.t("附件文件为空或不可读", "Attachment file is empty or unreadable") }
         val api = clientFor(session)
         val target = api.prepareNoteResourceTranscription(memoId, resourceId)
         return postTranscription(
@@ -105,7 +109,7 @@ class SpeechTranscriptionService(
         val cleanBase = baseUrl.trim().trimEnd('/')
         val targetUrl = "$cleanBase/audio/transcriptions"
         val parsed = targetUrl.toHttpUrlOrNull()
-            ?: throw ApiException(502, "ai_transcription_failed", "语音识别服务地址无效")
+            ?: throw ApiException(502, "ai_transcription_failed", AppI18n.t("语音识别服务地址无效", "Invalid speech transcription service URL"))
 
         fun buildMultipartBody(): MultipartBody = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
@@ -147,7 +151,11 @@ class SpeechTranscriptionService(
             response.use { res ->
                 val raw = runCatching { res.body.string() }.getOrDefault("")
                 if (res.code in 300..399) {
-                    throw ApiException(res.code, "ai_transcription_failed", "语音服务返回重定向 (HTTP ${res.code})")
+                    throw ApiException(
+                        res.code,
+                        "ai_transcription_failed",
+                        AppI18n.t("语音服务返回重定向 (HTTP ${res.code})", "Speech service returned a redirect (HTTP ${res.code})"),
+                    )
                 }
                 if (!res.isSuccessful) {
                     throw ApiException(
@@ -160,7 +168,11 @@ class SpeechTranscriptionService(
                     EdgeJson.parseToJsonElement(raw).jsonObject["text"]?.jsonPrimitive?.contentOrNull?.trim()
                 }.getOrNull().orEmpty()
                 if (text.isEmpty()) {
-                    throw ApiException(502, "ai_transcription_failed", "语音识别服务未返回有效文字内容")
+                    throw ApiException(
+                        502,
+                        "ai_transcription_failed",
+                        AppI18n.t("语音识别服务未返回有效文字内容", "Speech transcription service returned no valid text"),
+                    )
                 }
                 TranscriptionResult(text = text, usedRelay = usedRelay)
             }

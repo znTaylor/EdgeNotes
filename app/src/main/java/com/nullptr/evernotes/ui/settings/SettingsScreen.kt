@@ -65,6 +65,11 @@ import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.createPayload
 import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.data.sync.updatePayload
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.AppLanguage
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.ResolvedLanguage
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.ConflictResolutionDialog
 import com.nullptr.evernotes.ui.common.ModernGroupedSection
 import com.nullptr.evernotes.ui.common.displayTitle
@@ -82,6 +87,7 @@ import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -97,7 +103,10 @@ internal data class SettingsSectionVisibility(
     val imageCompressionTitle: String,
 )
 
-internal fun resolveSettingsVisibility(session: Session?): SettingsSectionVisibility {
+internal fun resolveSettingsVisibility(
+    session: Session?,
+    lang: ResolvedLanguage = AppI18n.current(),
+): SettingsSectionVisibility {
     val isLocal = session?.isLocal == true
     return SettingsSectionVisibility(
         showStorageModeCard = isLocal,
@@ -106,7 +115,11 @@ internal fun resolveSettingsVisibility(session: Session?): SettingsSectionVisibi
         showAiAssistantSection = !isLocal,
         showLogoutButton = !isLocal,
         showCloudDialogs = session != null && !isLocal,
-        imageCompressionTitle = if (isLocal) "插入前压缩图片" else "上传前压缩图片",
+        imageCompressionTitle = if (isLocal) {
+            if (lang.isEnglish) "Compress images before inserting" else "插入前压缩图片"
+        } else {
+            if (lang.isEnglish) "Compress images before uploading" else "上传前压缩图片"
+        },
     )
 }
 
@@ -130,11 +143,13 @@ class SettingsViewModel(val container: AppContainer) : ViewModel() {
     val compressImages = container.uiPreferences.compressImages
     val themeMode = container.uiPreferences.themeMode
     val appTheme = container.uiPreferences.appTheme
+    val appLanguage: StateFlow<AppLanguage> = container.uiPreferences.appLanguage
     val defaultEditorMode = container.uiPreferences.defaultEditorMode
 
     fun setCompressImages(enabled: Boolean) = container.uiPreferences.setCompressImages(enabled)
     fun selectThemeMode(mode: ThemeMode) = container.uiPreferences.setThemeMode(mode)
     fun selectAppTheme(theme: AppTheme) = container.uiPreferences.setAppTheme(theme)
+    fun setAppLanguage(language: AppLanguage) = container.uiPreferences.setAppLanguage(language)
     fun selectDefaultEditorMode(mode: DefaultEditorMode) = container.uiPreferences.setDefaultEditorMode(mode)
 
     fun syncNow() {
@@ -206,7 +221,8 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
     val lastSynced by vm.lastSyncedAt.collectAsState()
     val pendingResources by vm.pendingResourceCount.collectAsState()
     val compressImages by vm.compressImages.collectAsState()
-    val visibility = resolveSettingsVisibility(session)
+    val lang = LocalAppLanguage.current
+    val visibility = resolveSettingsVisibility(session, lang)
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmSwitchLocal by remember { mutableStateOf(false) }
     var conflictTarget by remember { mutableStateOf<OutboxEntity?>(null) }
@@ -217,12 +233,12 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("设置") },
+                title = { Text(tr("设置", "Settings")) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                 ),
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("返回", "Back")) }
                 },
             )
         },
@@ -234,11 +250,14 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
         ) {
             item {
                 if (visibility.showStorageModeCard) {
-                    Section("存储模式") {
-                        Line("当前模式", "本地模式")
-                        Line("数据位置", "仅保存在本机")
+                    Section(tr("存储模式", "Storage Mode")) {
+                        Line(tr("当前模式", "Current Mode"), tr("本地模式", "Local Mode"))
+                        Line(tr("数据位置", "Data Location"), tr("仅保存在本机", "Stored on this device only"))
                         Text(
-                            "你的笔记、笔记本和附件均保存在本机；随时可以连接 Cloudflare 服务切换到云端工作区，本机数据不会丢失。",
+                            tr(
+                                "你的笔记、笔记本和附件均保存在本机；随时可以连接 Cloudflare 服务切换到云端工作区，本机数据不会丢失。",
+                                "Your notes, notebooks, and attachments are saved locally on this device. You can connect to Cloudflare anytime to switch to a cloud workspace without losing local data.",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -247,15 +266,26 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("连接 Cloudflare 服务")
+                            Text(tr("连接 Cloudflare 服务", "Connect to Cloudflare"))
                         }
                     }
                 } else {
-                    Section("账户") {
+                    Section(tr("账户", "Account")) {
                         val user = session?.user
-                        Line("用户", user?.displayName?.let { "$it（${user.username}）" } ?: user?.username.orEmpty())
-                        Line("服务器", session?.baseUrl.orEmpty())
-                        Line("角色", when (user?.role) { "owner" -> "所有者"; "admin" -> "管理员"; else -> "成员" })
+                        Line(
+                            tr("用户", "User"),
+                            user?.displayName?.let { tr("$it（${user.username}）", "$it (${user.username})") }
+                                ?: user?.username.orEmpty(),
+                        )
+                        Line(tr("服务器", "Server"), session?.baseUrl.orEmpty())
+                        Line(
+                            tr("角色", "Role"),
+                            when (user?.role) {
+                                "owner" -> tr("所有者", "Owner")
+                                "admin" -> tr("管理员", "Admin")
+                                else -> tr("成员", "Member")
+                            },
+                        )
                         OutlinedButton(
                             onClick = { confirmSwitchLocal = true },
                             enabled = session != null && !vm.switchingToLocal,
@@ -268,9 +298,9 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                                     strokeWidth = 2.dp,
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("正在切换到本地模式…")
+                                Text(tr("正在切换到本地模式…", "Switching to Local Mode…"))
                             } else {
-                                Text("切换到本地模式")
+                                Text(tr("切换到本地模式", "Switch to Local Mode"))
                             }
                         }
                         vm.switchError?.let { err ->
@@ -290,20 +320,20 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                 val context = LocalContext.current
                 val availableThemes = remember { AppTheme.availableEntries() }
 
-                Section("外观与主题") {
-                    Text("明暗模式", style = MaterialTheme.typography.labelLarge)
+                Section(tr("外观与主题", "Appearance & Theme")) {
+                    Text(tr("明暗模式", "Theme Mode"), style = MaterialTheme.typography.labelLarge)
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         ThemeMode.entries.forEachIndexed { index, mode ->
                             SegmentedButton(
                                 selected = mode == selectedThemeMode,
                                 onClick = { vm.selectThemeMode(mode) },
                                 shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size),
-                                label = { Text(mode.label, maxLines = 1) },
+                                label = { Text(mode.localizedLabel(), maxLines = 1) },
                             )
                         }
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text("色彩主题", style = MaterialTheme.typography.labelLarge)
+                    Text(tr("色彩主题", "Color Theme"), style = MaterialTheme.typography.labelLarge)
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         availableThemes.chunked(2).forEach { pair ->
                             Row(
@@ -330,12 +360,44 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                     }
                 }
             }
+            item {
+                val selectedLanguage by vm.appLanguage.collectAsState()
+                Section(tr("语言", "Language")) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        AppLanguage.entries.forEachIndexed { index, language ->
+                            SegmentedButton(
+                                selected = language == selectedLanguage,
+                                onClick = { vm.setAppLanguage(language) },
+                                shape = SegmentedButtonDefaults.itemShape(index, AppLanguage.entries.size),
+                                label = {
+                                    Text(
+                                        text = when (language) {
+                                            AppLanguage.System -> tr("跟随系统", "System")
+                                            AppLanguage.Zh -> "简体中文"
+                                            AppLanguage.En -> "English"
+                                        },
+                                        maxLines = 1,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    Text(
+                        tr(
+                            "切换界面显示语言；「跟随系统」将根据系统语言自动选择简体中文或 English。",
+                            "Choose the app display language. System follows your device language (Simplified Chinese or English).",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (visibility.showSyncSection) {
                 item {
-                    Section("同步") {
-                        Line("上次同步", lastSynced?.let { formatRelative(it) } ?: "尚未同步")
-                        Line("待上传", if (outbox.isEmpty()) "无" else "${outbox.size} 条")
-                        if (pendingResources > 0) Line("待上传附件", "$pendingResources 个")
+                    Section(tr("同步", "Sync")) {
+                        Line(tr("上次同步", "Last Synced"), lastSynced?.let { formatRelative(it, lang = lang) } ?: tr("尚未同步", "Never synced"))
+                        Line(tr("待上传", "Pending"), if (outbox.isEmpty()) tr("无", "None") else tr("${outbox.size} 条", "${outbox.size}"))
+                        if (pendingResources > 0) Line(tr("待上传附件", "Pending Attachments"), tr("$pendingResources 个", "$pendingResources"))
                         sync.lastError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                         Button(
                             onClick = vm::syncNow,
@@ -343,12 +405,12 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(if (sync.running) "同步中…" else "立即同步")
+                            Text(if (sync.running) tr("同步中…", "Syncing…") else tr("立即同步", "Sync Now"))
                         }
                     }
                 }
                 if (outbox.isNotEmpty()) {
-                    item { Text("未同步的修改", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp)) }
+                    item { Text(tr("未同步的修改", "Unsynced Changes"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp)) }
                     items(outbox, key = { it.id }) { item ->
                         OutboxRow(
                             item = item,
@@ -360,27 +422,30 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
             }
             item {
                 val selectedEditorMode by vm.defaultEditorMode.collectAsState()
-                Section("编辑器") {
-                    Text("新建笔记默认模式", style = MaterialTheme.typography.labelLarge)
+                Section(tr("编辑器", "Editor")) {
+                    Text(tr("新建笔记默认模式", "Default Mode for New Notes"), style = MaterialTheme.typography.labelLarge)
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         DefaultEditorMode.entries.forEachIndexed { index, mode ->
                             SegmentedButton(
                                 selected = mode == selectedEditorMode,
                                 onClick = { vm.selectDefaultEditorMode(mode) },
                                 shape = SegmentedButtonDefaults.itemShape(index, DefaultEditorMode.entries.size),
-                                label = { Text(mode.label, maxLines = 1) },
+                                label = { Text(mode.localizedLabel(), maxLines = 1) },
                             )
                         }
                     }
                     Text(
-                        "新建笔记进入编辑时默认使用富文本或幕布大纲；已有笔记仍支持随时切换三视图。",
+                        tr(
+                            "新建笔记进入编辑时默认使用富文本或幕布大纲；已有笔记仍支持随时切换三视图。",
+                            "New notes open in Rich Text or Outliner by default when editing. Existing notes can switch between all three views anytime.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             item {
-                Section("图片与附件") {
+                Section(tr("图片与附件", "Images & Attachments")) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -389,7 +454,10 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(visibility.imageCompressionTitle, style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "长边限制 2560px 并转为 WebP，节省流量和空间（GIF 和 SVG 保持原样）",
+                                tr(
+                                    "长边限制 2560px 并转为 WebP，节省流量和空间（GIF 和 SVG 保持原样）",
+                                    "Resize long edge to 2560px and convert to WebP to save bandwidth and storage (GIF and SVG stay unchanged)",
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -399,7 +467,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                 }
             }
             item {
-                Section("笔记字体") {
+                Section(tr("笔记字体", "Note Font")) {
                     val selectedFont by vm.noteFont.collectAsState()
                     NoteFont.entries.forEach { font ->
                         Row(
@@ -410,7 +478,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                         ) {
                             RadioButton(selected = font == selectedFont, onClick = null)
                             Text(
-                                font.label,
+                                font.localizedLabel(),
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontFamily = if (font == NoteFont.WenKai) vm.wenkaiPreview.collectAsState().value else null,
                                 modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp),
@@ -418,7 +486,10 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                         }
                     }
                     Text(
-                        "用于笔记列表、标题和正文。霞鹜文楷已内置，离线可用（SIL OFL 1.1 授权）。",
+                        tr(
+                            "用于笔记列表、标题和正文。霞鹜文楷已内置，离线可用（SIL OFL 1.1 授权）。",
+                            "Used for note lists, titles, and bodies. LXGW WenKai is bundled offline under the SIL OFL 1.1 license.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -426,9 +497,12 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
             }
             if (visibility.showAiAssistantSection) {
                 item {
-                    Section("AI 助手") {
+                    Section(tr("AI 助手", "AI Assistant")) {
                         Text(
-                            "管理笔记内 AI 快捷指令（自定义模板与默认模板同步自服务器）。",
+                            tr(
+                                "管理笔记内 AI 快捷指令（自定义模板与默认模板同步自服务器）。",
+                                "Manage in-note AI quick prompts (custom and default templates sync from your server).",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -437,26 +511,32 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                             onClick = { showPromptsManager = true },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("管理 AI 提示词模板") }
+                        ) { Text(tr("管理 AI 提示词模板", "Manage AI Prompt Templates")) }
                         OutlinedButton(
                             onClick = { showSkillsManager = true },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("管理 AI 技能库 (Skills / SKILL.md)") }
+                        ) { Text(tr("管理 AI 技能库 (Skills / SKILL.md)", "Manage AI Skills (SKILL.md)")) }
                     }
                 }
             }
             item {
-                Section("关于") {
-                    Line("版本", BuildConfig.VERSION_NAME)
-                    Line("许可证", "GNU AGPL-3.0")
+                Section(tr("关于", "About")) {
+                    Line(tr("版本", "Version"), BuildConfig.VERSION_NAME)
+                    Line(tr("许可证", "License"), "GNU AGPL-3.0")
                     Text(
-                        "Copyright © 2026 znTaylor。EdgeNotes 是社区独立开发的第三方 Android 客户端，适配自建 EdgeEver 服务并支持纯本地模式，非 EdgeEver 官方应用，与 Evernote Corporation 无关联。",
+                        tr(
+                            "Copyright © 2026 znTaylor。EdgeNotes 是社区独立开发的第三方 Android 客户端，适配自建 EdgeEver 服务并支持纯本地模式，非 EdgeEver 官方应用，与 Evernote Corporation 无关联。",
+                            "Copyright © 2026 znTaylor. EdgeNotes is an independent, community-developed third-party Android client for self-hosted EdgeEver with offline local mode support. It is not an official EdgeEver app and is not affiliated with Evernote Corporation.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        "本软件按 GNU AGPL-3.0 协议开源分发，按原样提供，不附带任何明示或暗示担保；内置霞鹜文楷字体按 SIL OFL 1.1 授权。",
+                        tr(
+                            "本软件按 GNU AGPL-3.0 协议开源分发，按原样提供，不附带任何明示或暗示担保；内置霞鹜文楷字体按 SIL OFL 1.1 授权。",
+                            "This software is distributed under the GNU AGPL-3.0 license on an \"as is\" basis without warranties of any kind, express or implied. Bundled LXGW WenKai font is licensed under SIL OFL 1.1.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -465,13 +545,13 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         TextButton(onClick = { uri.openUri("https://github.com/znTaylor/EdgeNotes") }) {
-                            Text("本项目源码")
+                            Text(tr("本项目源码", "Source Code"))
                         }
                         TextButton(onClick = { uri.openUri("https://github.com/znTaylor/EdgeNotes/blob/master/LICENSE") }) {
-                            Text("许可证全文")
+                            Text(tr("许可证全文", "License"))
                         }
                         TextButton(onClick = { uri.openUri("https://github.com/znTaylor/EdgeNotes/blob/master/PRIVACY.md") }) {
-                            Text("隐私政策")
+                            Text(tr("隐私政策", "Privacy Policy"))
                         }
                     }
                     Row(
@@ -479,10 +559,10 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         TextButton(onClick = { uri.openUri("https://github.com/tianma-if/edgeever") }) {
-                            Text("上游 EdgeEver 源码")
+                            Text(tr("上游 EdgeEver 源码", "Upstream EdgeEver"))
                         }
                         TextButton(onClick = { uri.openUri("https://github.com/znTaylor/EdgeNotes/blob/master/app/src/main/assets/fonts/OFL-LXGWWenKai.txt") }) {
-                            Text("字体许可证")
+                            Text(tr("字体许可证", "Font License"))
                         }
                     }
                 }
@@ -496,7 +576,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            "退出登录",
+                            tr("退出登录", "Sign Out"),
                             color = if (vm.switchingToLocal) {
                                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                             } else {
@@ -512,32 +592,43 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onConnectCloud: ()
     if (confirmLogout && visibility.showCloudDialogs) {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
-            title = { Text("退出登录？") },
+            title = { Text(tr("退出登录？", "Sign Out?")) },
             text = {
                 Text(
-                    if (outbox.isEmpty()) "本机缓存的笔记会保留，下次登录同一账户时继续使用。"
-                    else "还有 ${outbox.size} 条修改未同步。它们会保留在本机，重新登录同一账户后再上传。",
+                    if (outbox.isEmpty()) {
+                        tr("本机缓存的笔记会保留，下次登录同一账户时继续使用。", "Locally cached notes will be kept and available the next time you sign in to the same account.")
+                    } else {
+                        tr(
+                            "还有 ${outbox.size} 条修改未同步。它们会保留在本机，重新登录同一账户后再上传。",
+                            "${outbox.size} changes have not been synced yet. They will remain on this device and upload when you sign in to the same account again.",
+                        )
+                    },
                 )
             },
-            confirmButton = { TextButton(onClick = { confirmLogout = false; vm.logout() }) { Text("退出") } },
-            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } },
+            confirmButton = { TextButton(onClick = { confirmLogout = false; vm.logout() }) { Text(tr("退出", "Sign Out")) } },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text(tr("取消", "Cancel")) } },
         )
     }
 
     if (confirmSwitchLocal && visibility.showCloudDialogs) {
         AlertDialog(
             onDismissRequest = { confirmSwitchLocal = false },
-            title = { Text("切换到本地模式？") },
+            title = { Text(tr("切换到本地模式？", "Switch to Local Mode?")) },
             text = {
-                Text("将退出当前云端会话并切换到纯本地工作区。云端本机缓存与未同步修改会保留，重新登录同一账号后继续同步。")
+                Text(
+                    tr(
+                        "将退出当前云端会话并切换到纯本地工作区。云端本机缓存与未同步修改会保留，重新登录同一账号后继续同步。",
+                        "This will sign out of the current cloud session and switch to an on-device local workspace. Cached cloud notes and unsynced changes will be preserved and resume syncing when you sign in again.",
+                    ),
+                )
             },
             confirmButton = {
                 TextButton(onClick = { confirmSwitchLocal = false; vm.switchToLocalMode() }) {
-                    Text("切换")
+                    Text(tr("切换", "Switch"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmSwitchLocal = false }) { Text("取消") }
+                TextButton(onClick = { confirmSwitchLocal = false }) { Text(tr("取消", "Cancel")) }
             },
         )
     }
@@ -627,14 +718,18 @@ private fun ThemePreviewCard(
                 if (selected) {
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "已选中",
+                        contentDescription = tr("已选中", "Selected"),
                         tint = scheme.primary,
                         modifier = Modifier.size(18.dp),
                     )
                 }
             }
+            val lang = LocalAppLanguage.current
+            val (themeLabel, themeSubtitle) = remember(theme, lang) {
+                theme.localizedLabel() to theme.localizedSubtitle()
+            }
             Text(
-                text = theme.label,
+                text = themeLabel,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.onSurface,
@@ -642,7 +737,7 @@ private fun ThemePreviewCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = theme.subtitle,
+                text = themeSubtitle,
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
@@ -666,17 +761,19 @@ private fun OutboxRow(
     onResolveConflict: () -> Unit,
     onDiscard: () -> Unit,
 ) {
+    val lang = LocalAppLanguage.current
     var confirm by remember { mutableStateOf(false) }
     val title = runCatching {
         if (item.kind == OutboxEntity.KIND_CREATE) item.createPayload().title else item.updatePayload().title
     }.getOrDefault("")
     val isConflict = item.status == OutboxEntity.STATUS_CONFLICT
     val status = when (item.status) {
-        OutboxEntity.STATUS_PENDING -> "等待上传"
-        OutboxEntity.STATUS_SYNCING -> "上传中"
-        OutboxEntity.STATUS_CONFLICT -> "冲突"
-        else -> "失败"
+        OutboxEntity.STATUS_PENDING -> tr("等待上传", "Pending")
+        OutboxEntity.STATUS_SYNCING -> tr("上传中", "Syncing")
+        OutboxEntity.STATUS_CONFLICT -> tr("冲突", "Conflict")
+        else -> tr("失败", "Failed")
     }
+    val kindLabel = if (item.kind == OutboxEntity.KIND_CREATE) tr("新建", "Create") else tr("修改", "Edit")
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -684,28 +781,35 @@ private fun OutboxRow(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(displayTitle(title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(displayTitle(title, lang), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Text(
-                "${if (item.kind == OutboxEntity.KIND_CREATE) "新建" else "修改"} · $status · 尝试 ${item.attemptCount} 次",
+                tr("$kindLabel · $status · 尝试 ${item.attemptCount} 次", "$kindLabel · $status · ${item.attemptCount} attempts"),
                 style = MaterialTheme.typography.labelMedium,
                 color = if (isConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
             )
             item.lastError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             Row(modifier = Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (isConflict) {
-                    Button(onClick = onResolveConflict, shape = RoundedCornerShape(12.dp)) { Text("解决冲突") }
+                    Button(onClick = onResolveConflict, shape = RoundedCornerShape(12.dp)) { Text(tr("解决冲突", "Resolve Conflict")) }
                 }
-                TextButton(onClick = { confirm = true }) { Text("放弃此修改") }
+                TextButton(onClick = { confirm = true }) { Text(tr("放弃此修改", "Discard")) }
             }
         }
     }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("放弃这条修改？") },
-            text = { Text("本机上这次未同步的内容会被丢弃，笔记恢复为服务器上的版本。此操作无法撤销。") },
-            confirmButton = { TextButton(onClick = { confirm = false; onDiscard() }) { Text("放弃") } },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } },
+            title = { Text(tr("放弃这条修改？", "Discard this change?")) },
+            text = {
+                Text(
+                    tr(
+                        "本机上这次未同步的内容会被丢弃，笔记恢复为服务器上的版本。此操作无法撤销。",
+                        "Unsynced local edits for this note will be discarded and restored to the server version. This cannot be undone.",
+                    ),
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirm = false; onDiscard() }) { Text(tr("放弃", "Discard")) } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text(tr("取消", "Cancel")) } },
         )
     }
 }

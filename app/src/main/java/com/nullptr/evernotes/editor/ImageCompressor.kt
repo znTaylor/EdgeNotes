@@ -6,6 +6,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -61,7 +62,7 @@ object ImageCompressor {
         val rawFile = File(stagingDir, "raw-${UUID.randomUUID()}")
         try {
             val rawSize = copyUriToFile(context, uri, rawFile, MAX_IMAGE_BYTES)
-            if (rawSize <= 0L) throw IOException("所选图片为空")
+            if (rawSize <= 0L) throw IOException(AppI18n.t("所选图片为空", "Selected image is empty"))
             transcodeOrKeepImage(rawFile, rawSize, displayName, resolverMime, compressEnabled, stagingDir)
         } catch (t: Throwable) {
             rawFile.delete()
@@ -84,7 +85,7 @@ object ImageCompressor {
         val rawFile = File(stagingDir, "raw-${UUID.randomUUID()}")
         try {
             val rawSize = copyFileBounded(file, rawFile, MAX_IMAGE_BYTES)
-            if (rawSize <= 0L) throw IOException("所选图片为空")
+            if (rawSize <= 0L) throw IOException(AppI18n.t("所选图片为空", "Selected image is empty"))
             transcodeOrKeepImage(rawFile, rawSize, displayName, mimeTypeHint, compressEnabled, stagingDir)
         } catch (t: Throwable) {
             rawFile.delete()
@@ -154,7 +155,7 @@ object ImageCompressor {
                 }
                 webpFile.outputStream().use { out ->
                     if (!bitmap.compress(format, WEBP_QUALITY, out)) {
-                        throw IOException("图片压缩失败")
+                        throw IOException(AppI18n.t("图片压缩失败", "Failed to compress image"))
                     }
                 }
             } finally {
@@ -173,7 +174,9 @@ object ImageCompressor {
                     isImage = true,
                 )
             }
-            require(compressedSize in 1L..MAX_IMAGE_BYTES) { "图片大小超出 100 MiB 限制" }
+            require(compressedSize in 1L..MAX_IMAGE_BYTES) {
+                AppI18n.t("图片大小超出 100 MiB 限制", "Image size exceeds the 100 MiB limit")
+            }
             rawFile.delete()
             val baseName = rawName.substringBeforeLast('.', rawName).ifBlank { "image" }
             return PreparedUploadFile(
@@ -199,7 +202,7 @@ object ImageCompressor {
     }
 
     private fun copyFileBounded(source: File, dest: File, maxBytes: Long): Long {
-        if (!source.isFile) throw IOException("分享的图片文件不存在")
+        if (!source.isFile) throw IOException(AppI18n.t("分享的图片文件不存在", "Shared image file does not exist"))
         val buffer = ByteArray(STREAM_BUFFER_BYTES)
         var total = 0L
         source.inputStream().use { stream ->
@@ -209,7 +212,13 @@ object ImageCompressor {
                     if (read < 0) break
                     total += read
                     if (total > maxBytes) {
-                        throw IOException("文件大小超过允许上限（${ResourceDocumentCodec.formatByteSize(maxBytes)}）")
+                        val limit = ResourceDocumentCodec.formatByteSize(maxBytes)
+                        throw IOException(
+                            AppI18n.t(
+                                "文件大小超过允许上限（$limit）",
+                                "File size exceeds the $limit limit",
+                            ),
+                        )
                     }
                     out.write(buffer, 0, read)
                 }
@@ -233,7 +242,7 @@ object ImageCompressor {
         val tempFile = File(stagingDir, "att-${UUID.randomUUID()}")
         try {
             val size = copyUriToFile(context, uri, tempFile, MAX_ATTACHMENT_BYTES)
-            if (size <= 0L) throw IOException("所选文件为空")
+            if (size <= 0L) throw IOException(AppI18n.t("所选文件为空", "Selected file is empty"))
             PreparedUploadFile(
                 file = tempFile,
                 filename = finalName,
@@ -263,7 +272,7 @@ object ImageCompressor {
 
     private fun copyUriToFile(context: Context, uri: Uri, dest: File, maxBytes: Long): Long {
         val input = context.contentResolver.openInputStream(uri)
-            ?: throw IOException("无法读取所选文件")
+            ?: throw IOException(AppI18n.t("无法读取所选文件", "Unable to read the selected file"))
         val buffer = ByteArray(STREAM_BUFFER_BYTES)
         var total = 0L
         input.use { stream ->
@@ -273,7 +282,13 @@ object ImageCompressor {
                     if (read < 0) break
                     total += read
                     if (total > maxBytes) {
-                        throw IOException("文件大小超过允许上限（${ResourceDocumentCodec.formatByteSize(maxBytes)}）")
+                        val limit = ResourceDocumentCodec.formatByteSize(maxBytes)
+                        throw IOException(
+                            AppI18n.t(
+                                "文件大小超过允许上限（$limit）",
+                                "File size exceeds the $limit limit",
+                            ),
+                        )
                     }
                     out.write(buffer, 0, read)
                 }

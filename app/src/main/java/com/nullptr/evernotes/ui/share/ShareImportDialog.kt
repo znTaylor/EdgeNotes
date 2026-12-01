@@ -74,6 +74,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.nullptr.evernotes.AppContainer
+import com.nullptr.evernotes.data.LocalWorkspaceRules
 import com.nullptr.evernotes.data.MemoTags
 import com.nullptr.evernotes.data.NotesRepository
 import com.nullptr.evernotes.data.api.EdgeJson
@@ -86,6 +87,10 @@ import com.nullptr.evernotes.data.share.WebClipDraft
 import com.nullptr.evernotes.data.share.WebClipper
 import com.nullptr.evernotes.data.sync.describe
 import com.nullptr.evernotes.editor.ImageCompressor
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.ResolvedLanguage
+import com.nullptr.evernotes.i18n.tr
 import com.nullptr.evernotes.ui.common.NotebookPickerSheet
 import com.nullptr.evernotes.ui.note.TagPickerSheet
 import kotlinx.coroutines.Dispatchers
@@ -104,22 +109,38 @@ private data class WebViewClipMessage(
     val message: String? = null,
 )
 
-internal fun resolveShareImportMissingNotebookError(isLocal: Boolean): String =
-    if (isLocal) "暂无可用笔记本，请先在首页新建笔记本" else "暂无可用笔记本，请先同步或新建笔记本"
+internal fun resolveShareImportMissingNotebookError(
+    isLocal: Boolean,
+    lang: ResolvedLanguage = AppI18n.current(),
+): String = if (isLocal) {
+    if (lang.isEnglish) "No notebooks available. Please create one on the home screen first."
+    else "暂无可用笔记本，请先在首页新建笔记本"
+} else {
+    if (lang.isEnglish) "No notebooks available. Please sync or create one first."
+    else "暂无可用笔记本，请先同步或新建笔记本"
+}
 
 internal fun resolveShareImportImageProgress(
     isLocal: Boolean,
     isOnline: Boolean,
     indexOneBased: Int,
     total: Int,
+    lang: ResolvedLanguage = AppI18n.current(),
 ): String = when {
-    isLocal -> "正在保存图片 ($indexOneBased/$total)…"
-    isOnline -> "正在上传图片 ($indexOneBased/$total)…"
-    else -> "正在暂存离线图片 ($indexOneBased/$total)…"
+    isLocal -> if (lang.isEnglish) "Saving image ($indexOneBased/$total)…" else "正在保存图片 ($indexOneBased/$total)…"
+    isOnline -> if (lang.isEnglish) "Uploading image ($indexOneBased/$total)…" else "正在上传图片 ($indexOneBased/$total)…"
+    else -> if (lang.isEnglish) "Staging offline image ($indexOneBased/$total)…" else "正在暂存离线图片 ($indexOneBased/$total)…"
 }
 
-internal fun resolveShareImportImagesHint(isLocal: Boolean, count: Int): String =
-    if (isLocal) "图片（$count 张，保存时自动压缩并保存到本机）" else "图片（$count 张，保存时自动压缩上传）"
+internal fun resolveShareImportImagesHint(
+    isLocal: Boolean,
+    count: Int,
+    lang: ResolvedLanguage = AppI18n.current(),
+): String = if (isLocal) {
+    if (lang.isEnglish) "Images ($count, compressed and saved locally)" else "图片（$count 张，保存时自动压缩并保存到本机）"
+} else {
+    if (lang.isEnglish) "Images ($count, compressed and uploaded on save)" else "图片（$count 张，保存时自动压缩上传）"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -131,6 +152,7 @@ fun ShareImportDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lang = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
     val isLocalMode = session.isLocal
     val notebooksFlow = remember(session.scope) { container.notes.notebooks(session.scope) }
@@ -153,7 +175,7 @@ fun ShareImportDialog(
     var title by remember(payload.id) {
         mutableStateOf(
             payload.subject.orEmpty().ifBlank {
-                if (payload.images.isNotEmpty() && payload.text.isNullOrBlank()) "图片分享" else ""
+                if (payload.images.isNotEmpty() && payload.text.isNullOrBlank()) AppI18n.t("图片分享", "Shared Image") else ""
             },
         )
     }
@@ -204,8 +226,9 @@ fun ShareImportDialog(
         clipping = false
     }
 
-    val selectedNotebookName = notebooks.firstOrNull { it.id == selectedNotebookId }?.name
-        ?: "默认笔记本"
+    val selectedNotebookName = notebooks.firstOrNull { it.id == selectedNotebookId }
+        ?.let { LocalWorkspaceRules.displayNotebookName(it, lang) }
+        ?: tr("默认笔记本", "Default Notebook")
 
     Dialog(
         onDismissRequest = { if (!saving) onDismiss() },
@@ -216,10 +239,10 @@ fun ShareImportDialog(
                 TopAppBar(
                     navigationIcon = {
                         IconButton(enabled = !saving, onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "取消")
+                            Icon(Icons.Default.Close, contentDescription = tr("取消", "Cancel"))
                         }
                     },
-                    title = { Text(if (hasWebUrl && clipMode) "网页剪藏" else "保存到 EdgeNotes") },
+                    title = { Text(if (hasWebUrl && clipMode) tr("网页剪藏", "Web Clipper") else tr("保存到 EdgeNotes", "Save to EdgeNotes")) },
                     actions = {
                         TextButton(
                             enabled = !saving && !clipping,
@@ -232,14 +255,14 @@ fun ShareImportDialog(
                                     return@TextButton
                                 }
                                 if (title.isBlank() && bodyMarkdown.isBlank() && remainingImages.isEmpty()) {
-                                    saveError = "分享内容为空"
+                                    saveError = AppI18n.t("分享内容为空", "Shared content is empty")
                                     return@TextButton
                                 }
                                 saving = true
                                 saveError = null
                                 scope.launch {
                                     try {
-                                        saveStatus = "正在创建笔记…"
+                                        saveStatus = AppI18n.t("正在创建笔记…", "Creating note…")
                                         val created = container.notes.createLocalMemo(
                                             scope = session.scope,
                                             notebookId = targetNb,
@@ -253,7 +276,10 @@ fun ShareImportDialog(
                                             val isOnline = !isLocalMode && NotesRepository.isNetworkLikelyAvailable(context)
                                             val imageMarkdown = mutableListOf<String>()
                                             for ((index, img) in remainingImages.withIndex()) {
-                                                saveStatus = "正在处理图片 (${index + 1}/${remainingImages.size})…"
+                                                saveStatus = AppI18n.t(
+                                                    "正在处理图片 (${index + 1}/${remainingImages.size})…",
+                                                    "Processing image (${index + 1}/${remainingImages.size})…",
+                                                )
                                                 val prepared = ImageCompressor.prepareImageFromFile(
                                                     file = img.file,
                                                     displayName = img.filename,
@@ -302,7 +328,7 @@ fun ShareImportDialog(
                                 }
                             },
                         ) {
-                            Text(if (saving) "保存中…" else "保存")
+                            Text(if (saving) tr("保存中…", "Saving…") else tr("保存", "Save"))
                         }
                     },
                 )
@@ -343,7 +369,7 @@ fun ShareImportDialog(
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            saveStatus ?: "正在抓取网页正文…",
+                            saveStatus ?: tr("正在抓取网页正文…", "Clipping web page…"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -375,7 +401,7 @@ fun ShareImportDialog(
                                     clipMode = true
                                 },
                                 leadingIcon = { Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text("网页剪藏") },
+                                label = { Text(tr("网页剪藏", "Web Clip")) },
                             )
                             FilterChip(
                                 selected = !clipMode,
@@ -387,7 +413,7 @@ fun ShareImportDialog(
                                     bodyMarkdown = payload.text.orEmpty()
                                     selectedTags = emptyList()
                                 },
-                                label = { Text("仅保存文字") },
+                                label = { Text(tr("仅保存文字", "Text Only")) },
                             )
                         }
                         if (clipMode && clippedDraft?.isFallback == true && !clipping) {
@@ -402,7 +428,10 @@ fun ShareImportDialog(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 ) {
                                     Text(
-                                        "静态抓取未能提取正文，可尝试页面渲染抓取。",
+                                        tr(
+                                            "静态抓取未能提取正文，可尝试页面渲染抓取。",
+                                            "Static fetch couldn't extract the article. Try rendered page capture.",
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         modifier = Modifier.weight(1f),
                                     )
@@ -413,7 +442,7 @@ fun ShareImportDialog(
                                             clipTrigger += 1
                                         },
                                     ) {
-                                        Text("渲染抓取")
+                                        Text(tr("渲染抓取", "Render & Clip"))
                                     }
                                 }
                             }
@@ -435,7 +464,7 @@ fun ShareImportDialog(
                             leadingIcon = { Icon(Icons.Default.Tag, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             label = {
                                 Text(
-                                    if (selectedTags.isEmpty()) "添加标签"
+                                    if (selectedTags.isEmpty()) tr("添加标签", "Add tags")
                                     else selectedTags.joinToString(" ") { "#$it" },
                                 )
                             },
@@ -447,7 +476,7 @@ fun ShareImportDialog(
                     ModernTextField(
                         value = title,
                         onValueChange = { title = it.take(160) },
-                        label = "标题",
+                        label = tr("标题", "Title"),
                         singleLine = true,
                         enabled = !saving,
                         modifier = Modifier.fillMaxWidth(),
@@ -456,7 +485,7 @@ fun ShareImportDialog(
                     if (remainingImages.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            resolveShareImportImagesHint(isLocalMode, remainingImages.size),
+                            resolveShareImportImagesHint(isLocalMode, remainingImages.size, lang),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -479,7 +508,7 @@ fun ShareImportDialog(
                     ModernTextField(
                         value = bodyMarkdown,
                         onValueChange = { bodyMarkdown = it },
-                        label = "正文 (Markdown)",
+                        label = tr("正文 (Markdown)", "Body (Markdown)"),
                         enabled = !saving,
                         minLines = 8,
                         modifier = Modifier.fillMaxWidth(),
@@ -493,7 +522,7 @@ fun ShareImportDialog(
 
     if (showNotebookPicker) {
         NotebookPickerSheet(
-            title = "保存到笔记本",
+            title = tr("保存到笔记本", "Save to Notebook"),
             notebooks = notebooks,
             selectedNotebookId = selectedNotebookId,
             onSelect = { nb -> selectedNotebookId = nb.id },
@@ -554,7 +583,7 @@ private fun SharedImageThumbnailCard(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         Icons.Default.Close,
-                        contentDescription = "移除图片",
+                        contentDescription = tr("移除图片", "Remove image"),
                         tint = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.size(14.dp),
                     )
@@ -591,7 +620,7 @@ private fun WebClipCaptureHost(
         delay(20_000L)
         if (!settled) {
             settled = true
-            onFailed("网页加载超时")
+            onFailed(AppI18n.t("网页加载超时", "Page load timed out"))
         }
     }
 
@@ -615,7 +644,7 @@ private fun WebClipCaptureHost(
                             }.getOrNull()
                             if (parsed == null) {
                                 settled = true
-                                onFailed("网页内容解析失败")
+                                onFailed(AppI18n.t("网页内容解析失败", "Failed to parse web content"))
                                 return@post
                             }
                             if (parsed.status == "captured" && parsed.contentHtml.isNotBlank()) {
@@ -629,7 +658,7 @@ private fun WebClipCaptureHost(
                                 )
                             } else {
                                 settled = true
-                                onFailed(parsed.message ?: "未找到可剪藏的正文")
+                                onFailed(parsed.message ?: AppI18n.t("未找到可剪藏的正文", "No clippable article found"))
                             }
                         }
                     }
@@ -649,7 +678,7 @@ private fun WebClipCaptureHost(
                     ) {
                         if (request.isForMainFrame && !settled) {
                             settled = true
-                            onFailed(error.description?.toString() ?: "网页加载失败")
+                            onFailed(error.description?.toString() ?: AppI18n.t("网页加载失败", "Failed to load web page"))
                         }
                     }
                 }

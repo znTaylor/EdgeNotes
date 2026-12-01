@@ -1,5 +1,7 @@
 package com.nullptr.evernotes.editor
 
+import com.nullptr.evernotes.i18n.AppI18n
+
 /**
  * Decides whether to load the editor from TipTap JSON or from Markdown.
  * Port of apps/ios/EdgeEver/Editor/TipTapContentSource.swift so both clients
@@ -18,10 +20,10 @@ object EditorContentSource {
 
     /** Notes whose source is a structured document the rich text editor must not rewrite. */
     fun blocksRichTextEdit(markdown: String): String? = when {
-        markdown.contains(POSTER) -> "海报"
-        markdown.contains(INFOGRAPHIC) -> "信息图"
-        markdown.contains(TABLE) -> "多维表格"
-        markdown.contains(DIAGRAM) -> "可视化图表"
+        markdown.contains(POSTER) -> AppI18n.t("海报", "Posters")
+        markdown.contains(INFOGRAPHIC) -> AppI18n.t("信息图", "Infographics")
+        markdown.contains(TABLE) -> AppI18n.t("多维表格", "Databases")
+        markdown.contains(DIAGRAM) -> AppI18n.t("可视化图表", "Visual diagrams")
         else -> null
     }
 

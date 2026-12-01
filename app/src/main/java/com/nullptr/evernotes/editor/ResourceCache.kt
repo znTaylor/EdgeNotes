@@ -7,6 +7,7 @@ import android.webkit.WebResourceResponse
 import com.nullptr.evernotes.data.api.ApiClient
 import com.nullptr.evernotes.data.sync.LocalWebResource
 import com.nullptr.evernotes.data.sync.PendingResourceStore
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -120,18 +121,24 @@ class ResourceCache(context: Context) {
 
         PendingResourceStore.extractLocalId(trimmed)?.let { localId ->
             val row = pendingResources.get(scope, localId)
-                ?: throw IOException("本地附件不存在，可能已被删除")
+                ?: throw IOException(AppI18n.t("本地附件不存在，可能已被删除", "Local attachment not found; it may have been deleted"))
             val remote = row.remoteUrl?.takeIf { it.isNotBlank() }
             if (remote != null) {
                 return@withContext resolveToFile(client, pendingResources, scope, remote, http, onProgress)
             }
             val localFile = pendingResources.fileFor(row)
-            if (!localFile.isFile) throw IOException("本地附件文件已丢失")
+            if (!localFile.isFile) throw IOException(AppI18n.t("本地附件文件已丢失", "Local attachment file is missing"))
             return@withContext localFile to row.mimeType
         }
 
         val url = resolveUrlOrNull(client, trimmed)
-            ?: throw IOException(if (client == null && trimmed.startsWith("/")) "本地模式无法访问云端资源" else "无效的资源地址")
+            ?: throw IOException(
+                if (client == null && trimmed.startsWith("/")) {
+                    AppI18n.t("本地模式无法访问云端资源", "Cloud resources cannot be accessed in local mode")
+                } else {
+                    AppI18n.t("无效的资源地址", "Invalid resource URL")
+                },
+            )
         val sameOrigin = client?.isSameOrigin(url) == true
         val cacheable = sameOrigin && url.encodedPath.startsWith("/api/")
         val key = sha256(url.toString())
@@ -148,7 +155,7 @@ class ResourceCache(context: Context) {
         val downloaded = if (client != null) {
             client.downloadResourceToFile(url, dlDest, onProgress)
         } else {
-            val okHttp = http ?: throw IOException("无法加载远程资源")
+            val okHttp = http ?: throw IOException(AppI18n.t("无法加载远程资源", "Unable to load remote resource"))
             downloadAnonymousToFile(okHttp, url, dlDest, onProgress)
         }
         val resolvedMime = resolveMimeType(downloaded.mimeType, downloaded.file)
@@ -208,7 +215,7 @@ class ResourceCache(context: Context) {
 
     private fun decodeDataUriToFile(dataUri: String): Pair<File, String> {
         val comma = dataUri.indexOf(',')
-        if (comma < 0) throw IOException("无效的 data URI")
+        if (comma < 0) throw IOException(AppI18n.t("无效的 data URI", "Invalid data URI"))
         val meta = dataUri.substring(5, comma)
         val payload = dataUri.substring(comma + 1)
         val mime = meta.substringBefore(';').trim().lowercase().ifEmpty { "image/png" }
@@ -260,7 +267,12 @@ class ResourceCache(context: Context) {
             try {
                 http.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        throw IOException("资源加载失败 (HTTP ${response.code})")
+                        throw IOException(
+                            AppI18n.t(
+                                "资源加载失败 (HTTP ${response.code})",
+                                "Failed to load resource (HTTP ${response.code})",
+                            ),
+                        )
                     }
                     val body = response.body
                     val totalBytes = body.contentLength()

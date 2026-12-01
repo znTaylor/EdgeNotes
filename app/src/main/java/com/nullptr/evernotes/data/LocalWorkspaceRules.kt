@@ -2,6 +2,8 @@ package com.nullptr.evernotes.data
 
 import com.nullptr.evernotes.data.api.Notebook
 import com.nullptr.evernotes.data.session.Session
+import com.nullptr.evernotes.i18n.AppI18n
+import com.nullptr.evernotes.i18n.ResolvedLanguage
 
 enum class LoginStep {
     ChooseMode,
@@ -36,6 +38,13 @@ object LocalWorkspaceRules {
         createdAt = now,
         updatedAt = now,
     )
+
+    fun displayNotebookName(nb: Notebook, lang: ResolvedLanguage = AppI18n.current()): String =
+        if (lang.isEnglish && (nb.id == LOCAL_INBOX_ID || (nb.slug == LOCAL_INBOX_SLUG && nb.name == LOCAL_INBOX_NAME))) {
+            "Uncategorized"
+        } else {
+            nb.name
+        }
 
     fun resolveRestoreNotebookId(
         originalNotebookId: String,

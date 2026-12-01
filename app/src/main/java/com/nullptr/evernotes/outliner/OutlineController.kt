@@ -1,5 +1,6 @@
 package com.nullptr.evernotes.outliner
 
+import com.nullptr.evernotes.i18n.AppI18n
 import java.util.UUID
 
 /**
@@ -913,14 +914,14 @@ class OutlineController(
      * Returns breadcrumb items from document root ("整篇") down to [OutlineState.zoomedRootId].
      */
     fun breadcrumbs(): List<BreadcrumbItem> {
-        val items = mutableListOf(BreadcrumbItem(nodeId = null, label = "整篇"))
+        val items = mutableListOf(BreadcrumbItem(nodeId = null, label = AppI18n.t("整篇", "All")))
         val zoomedId = state.zoomedRootId ?: return items
         val path = findPath(state.doc.roots, zoomedId) ?: return items
         for (node in path) {
             items.add(
                 BreadcrumbItem(
                     nodeId = node.id,
-                    label = node.text.ifBlank { "无标题" },
+                    label = node.text.ifBlank { AppI18n.t("无标题", "Untitled") },
                 ),
             )
         }

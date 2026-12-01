@@ -19,6 +19,7 @@ import com.nullptr.evernotes.data.sync.PendingResourceStore
 import com.nullptr.evernotes.data.sync.SyncCoordinator
 import com.nullptr.evernotes.data.sync.SyncWorker
 import com.nullptr.evernotes.editor.ResourceCache
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,8 +84,18 @@ class AppContainer(context: Context) {
     }
 
     private val failureListener = object : SessionFailureListener {
-        override fun onUnauthorized() = endSession("登录已失效，请重新登录。未同步的修改仍保存在本机。")
-        override fun onMfaRebindRequired() = endSession("需要在网页端重新绑定两步验证后再登录。")
+        override fun onUnauthorized() = endSession(
+            AppI18n.t(
+                "登录已失效，请重新登录。未同步的修改仍保存在本机。",
+                "Session expired. Please sign in again. Unsynced changes remain saved on this device.",
+            ),
+        )
+        override fun onMfaRebindRequired() = endSession(
+            AppI18n.t(
+                "需要在网页端重新绑定两步验证后再登录。",
+                "Two-factor authentication must be rebound on the web before signing in again.",
+            ),
+        )
     }
 
     private fun endSession(reason: String) {
@@ -145,7 +156,7 @@ class AppContainer(context: Context) {
             http: OkHttpClient,
             failureListener: SessionFailureListener? = null,
         ): ApiClient {
-            check(!session.isLocal) { "本地模式不连接远程服务器" }
+            check(!session.isLocal) { AppI18n.t("本地模式不连接远程服务器", "Local mode does not connect to a remote server") }
             return ApiClient(session.baseUrl, session.token, http, failureListener)
         }
     }

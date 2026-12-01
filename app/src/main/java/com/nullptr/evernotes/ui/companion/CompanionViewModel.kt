@@ -10,6 +10,7 @@ import com.nullptr.evernotes.data.ai.AiSkill
 import com.nullptr.evernotes.data.ai.AiSkillEngine
 import com.nullptr.evernotes.data.ai.AiSkillsStore
 import com.nullptr.evernotes.data.ai.CompanionStreamEvent
+import com.nullptr.evernotes.data.ai.localizedFor
 import com.nullptr.evernotes.data.api.CompanionAction
 import com.nullptr.evernotes.data.api.CompanionAnswer
 import com.nullptr.evernotes.data.api.CompanionMemory
@@ -20,6 +21,7 @@ import com.nullptr.evernotes.data.api.CompanionTurn
 import com.nullptr.evernotes.data.api.CompanionTurnFocus
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -119,7 +121,7 @@ class CompanionViewModel(
                 val sorted = list.sortedBy { it.createdAt }
                 CompanionThreadSummary(
                     threadId = tid,
-                    title = sorted.firstOrNull()?.message?.trim()?.take(28).orEmpty().ifEmpty { "对话" },
+                    title = sorted.firstOrNull()?.message?.trim()?.take(28).orEmpty().ifEmpty { AppI18n.t("对话", "Chat") },
                     updatedAt = sorted.lastOrNull()?.createdAt.orEmpty(),
                     turnCount = list.size,
                 )
@@ -213,11 +215,16 @@ class CompanionViewModel(
         val turnSkills = (activeSkills() + listOfNotNull(slashMatch?.skill))
             .distinctBy { it.id }
             .take(4)
+            .map { it.localizedFor() }
 
         val outboundMessage = if (slashMatch != null) {
+            val localizedSkill = slashMatch.skill.localizedFor()
             val rest = slashMatch.remainingMessage.ifBlank {
-                slashMatch.skill.defaultPrompt.ifBlank {
-                    "请按「${slashMatch.skill.name}」技能协助我处理当前内容。"
+                localizedSkill.defaultPrompt.ifBlank {
+                    AppI18n.t(
+                        "请按「${localizedSkill.name}」技能协助我处理当前内容。",
+                        "Please assist me with the current content using the \"${localizedSkill.name}\" skill.",
+                    )
                 }
             }
             "/${slashMatch.skill.slug} $rest"
@@ -255,7 +262,7 @@ class CompanionViewModel(
         streamingTools = turn.tools
         streamingTodos = turn.todos
 
-        val turnSkills = activeSkills()
+        val turnSkills = activeSkills().map { it.localizedFor() }
         streamJob = viewModelScope.launch {
             collectStream(container.companion.resumeTurn(s, turn.id, answers, activeSkills = turnSkills))
         }
@@ -331,9 +338,9 @@ class CompanionViewModel(
                     allTurns = emptyList()
                     actions = emptyList()
                     activeThreadId = UUID.randomUUID().toString()
-                    _messages.emit("已清空对话历史")
+                    _messages.emit(AppI18n.t("已清空对话历史", "Chat history cleared"))
                 }
-                .onFailure { _messages.emit("清空失败：${describe(it)}") }
+                .onFailure { _messages.emit(AppI18n.t("清空失败：${describe(it)}", "Failed to clear: ${describe(it)}")) }
         }
     }
 
@@ -345,9 +352,9 @@ class CompanionViewModel(
             runCatching { container.companion.saveMemory(s, clean) }
                 .onSuccess { created ->
                     memories = listOf(created) + memories.filterNot { it.id == created.id }
-                    _messages.emit("已保存记忆")
+                    _messages.emit(AppI18n.t("已保存记忆", "Memory saved"))
                 }
-                .onFailure { _messages.emit("保存失败：${describe(it)}") }
+                .onFailure { _messages.emit(AppI18n.t("保存失败：${describe(it)}", "Failed to save: ${describe(it)}")) }
         }
     }
 
@@ -356,7 +363,7 @@ class CompanionViewModel(
         viewModelScope.launch {
             runCatching { container.companion.deleteMemory(s, memory.id, memory.version) }
                 .onSuccess { memories = memories.filterNot { it.id == memory.id } }
-                .onFailure { _messages.emit("删除记忆失败：${describe(it)}") }
+                .onFailure { _messages.emit(AppI18n.t("删除记忆失败：${describe(it)}", "Failed to delete memory: ${describe(it)}")) }
         }
     }
 
@@ -366,9 +373,9 @@ class CompanionViewModel(
             runCatching { container.companion.applyAction(s, action.id) }
                 .onSuccess { updated ->
                     actions = actions.map { if (it.id == updated.id) updated else it }
-                    _messages.emit("已执行建议操作")
+                    _messages.emit(AppI18n.t("已执行建议操作", "Action applied"))
                 }
-                .onFailure { _messages.emit("执行失败：${describe(it)}") }
+                .onFailure { _messages.emit(AppI18n.t("执行失败：${describe(it)}", "Failed to apply: ${describe(it)}")) }
         }
     }
 
@@ -377,7 +384,7 @@ class CompanionViewModel(
         viewModelScope.launch {
             runCatching { container.companion.dismissAction(s, action.id) }
                 .onSuccess { updated -> actions = actions.map { if (it.id == updated.id) updated else it } }
-                .onFailure { _messages.emit("忽略失败：${describe(it)}") }
+                .onFailure { _messages.emit(AppI18n.t("忽略失败：${describe(it)}", "Failed to dismiss: ${describe(it)}")) }
         }
     }
 

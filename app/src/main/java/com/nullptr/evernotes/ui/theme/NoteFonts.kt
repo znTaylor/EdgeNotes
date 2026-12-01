@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import com.nullptr.evernotes.i18n.AppI18n
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,6 +16,11 @@ import java.io.File
 enum class NoteFont(val id: String, val label: String) {
     System("system", "系统字体"),
     WenKai("wenkai", "霞鹜文楷");
+
+    fun localizedLabel(): String = when (this) {
+        System -> AppI18n.t("系统字体", "System Font")
+        WenKai -> AppI18n.t("霞鹜文楷", "LXGW WenKai")
+    }
 
     companion object {
         fun fromId(id: String?) = entries.firstOrNull { it.id == id } ?: System

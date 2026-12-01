@@ -48,6 +48,8 @@ import com.nullptr.evernotes.data.NotesRepository
 import com.nullptr.evernotes.data.TemplateSeed
 import com.nullptr.evernotes.data.session.Session
 import com.nullptr.evernotes.data.sync.describe
+import com.nullptr.evernotes.i18n.LocalAppLanguage
+import com.nullptr.evernotes.i18n.tr
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
@@ -61,6 +63,7 @@ fun TemplatePickerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    val lang = LocalAppLanguage.current
     var reloadNonce by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -68,11 +71,11 @@ fun TemplatePickerSheet(
     var galleryTemplates by remember { mutableStateOf<List<TemplateSeed>>(emptyList()) }
     var confirmDelete by remember { mutableStateOf<TemplateSeed?>(null) }
 
-    LaunchedEffect(session.scope, reloadNonce) {
+    LaunchedEffect(session.scope, reloadNonce, lang) {
         loading = true
         loadError = null
         val userDeferred = async { runCatching { repo.listTemplates(session) } }
-        val galleryDeferred = async { runCatching { repo.listTemplateGallery(session, "zh-CN") } }
+        val galleryDeferred = async { runCatching { repo.listTemplateGallery(session, lang.apiLocale) } }
 
         val userRes = userDeferred.await()
         val galleryRes = galleryDeferred.await()
@@ -124,18 +127,21 @@ fun TemplatePickerSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "从模板新建",
+                        tr("从模板新建", "New from Template"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "选择一个模板快速开始（也可在笔记详情菜单将常用笔记存为模板）",
+                        tr(
+                            "选择一个模板快速开始（也可在笔记详情菜单将常用笔记存为模板）",
+                            "Choose a template to start quickly (you can also save a note as a template from its menu).",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "关闭")
+                    Icon(Icons.Default.Close, contentDescription = tr("关闭", "Close"))
                 }
             }
 
@@ -150,7 +156,7 @@ fun TemplatePickerSheet(
             ) {
                 item(key = "header_user") {
                     Text(
-                        "我的模板",
+                        tr("我的模板", "My Templates"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(vertical = 2.dp),
@@ -165,7 +171,7 @@ fun TemplatePickerSheet(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(10.dp))
-                            Text("正在加载模板…", style = MaterialTheme.typography.bodyMedium)
+                            Text(tr("正在加载模板…", "Loading templates…"), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 } else if (loadError != null && userTemplates.isEmpty()) {
@@ -175,18 +181,21 @@ fun TemplatePickerSheet(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                "加载我的模板失败：$loadError",
+                                tr("加载我的模板失败：$loadError", "Failed to load templates: $loadError"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = { reloadNonce += 1 }) { Text("重试") }
+                            TextButton(onClick = { reloadNonce += 1 }) { Text(tr("重试", "Retry")) }
                         }
                     }
                 } else if (userTemplates.isEmpty()) {
                     item(key = "empty_user") {
                         Text(
-                            "暂无个人模板。可在笔记详情页右上角菜单中选择“存为模板”。",
+                            tr(
+                                "暂无个人模板。可在笔记详情页右上角菜单中选择“存为模板”。",
+                                "No personal templates yet. Use \"Save as Template\" from a note's menu.",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 4.dp),
@@ -210,7 +219,7 @@ fun TemplatePickerSheet(
                     item(key = "header_gallery") {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "预设模板库",
+                            tr("预设模板库", "Preset Templates"),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(vertical = 2.dp),
@@ -235,8 +244,15 @@ fun TemplatePickerSheet(
     confirmDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
-            title = { Text("删除模板「${target.name}」？") },
-            text = { Text("删除后无法恢复，但不会影响此前用该模板创建的笔记。") },
+            title = { Text(tr("删除模板「${target.name}」？", "Delete template \"${target.name}\"?")) },
+            text = {
+                Text(
+                    tr(
+                        "删除后无法恢复，但不会影响此前用该模板创建的笔记。",
+                        "This cannot be undone, but notes previously created from this template will not be affected.",
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     val tplId = target.templateId
@@ -248,10 +264,10 @@ fun TemplatePickerSheet(
                                 .onFailure { loadError = describe(it) }
                         }
                     }
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                }) { Text(tr("删除", "Delete"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = null }) { Text("取消") }
+                TextButton(onClick = { confirmDelete = null }) { Text(tr("取消", "Cancel")) }
             },
         )
     }
@@ -314,7 +330,7 @@ private fun TemplateRow(
                 IconButton(onClick = onDeleteClick) {
                     Icon(
                         Icons.Default.DeleteOutline,
-                        contentDescription = "删除模板",
+                        contentDescription = tr("删除模板", "Delete template"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )

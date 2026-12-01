@@ -168,4 +168,20 @@ class NoteEditorBridgeHelperTest {
             resolveLiveOrLatchedSelection(live = null, latched = parsed, latchedAtMs = 1_000L, nowMs = 5_000L, ttlMs = 3_000L),
         )
     }
+
+    @Test
+    fun taskListLayoutFixCssAndShimResetParagraphTopMarginAndAlignCheckbox() {
+        val css = NoteEditorView.TASK_LIST_LAYOUT_FIX_CSS
+        org.junit.Assert.assertTrue(css.contains("li[data-checked]>div>p"))
+        org.junit.Assert.assertTrue(css.contains("""li[data-type="taskItem"]>div>p"""))
+        org.junit.Assert.assertTrue(css.contains(""".edgeever-card-body ul[data-type="taskList"] li>div>p"""))
+        org.junit.Assert.assertTrue(css.contains("margin-top:0;margin-bottom:0;"))
+        org.junit.Assert.assertTrue(css.contains(">label"))
+        org.junit.Assert.assertTrue(css.contains("height:1.5em;height:1lh;margin:0;"))
+        org.junit.Assert.assertTrue(css.contains("margin-top:6px;"))
+
+        val shim = NoteEditorView.SHIM
+        org.junit.Assert.assertTrue(shim.contains("edgenotes-layout-fix"))
+        org.junit.Assert.assertTrue(shim.contains("DOMContentLoaded"))
+    }
 }

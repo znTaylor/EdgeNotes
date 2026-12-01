@@ -928,16 +928,46 @@ class NoteEditorView(
         private const val ACTION_MODE_CAPTURE_TIMEOUT_MS = 500L
         internal const val LATCHED_SELECTION_TTL_MS = 3000L
 
+        internal const val TASK_LIST_LAYOUT_FIX_CSS =
+            ".edgeever-prose ul[data-type=\"taskList\"],.ProseMirror ul[data-type=\"taskList\"]{list-style:none;padding-left:0;}" +
+                ".edgeever-prose ul[data-type=\"taskList\"] li[data-checked],.ProseMirror ul[data-type=\"taskList\"] li[data-checked],.edgeever-prose ul[data-type=\"taskList\"] li[data-type=\"taskItem\"],.ProseMirror ul[data-type=\"taskList\"] li[data-type=\"taskItem\"]{display:flex;align-items:flex-start;gap:9px;}" +
+                ".edgeever-prose ul[data-type=\"taskList\"] li[data-checked]>label,.ProseMirror ul[data-type=\"taskList\"] li[data-checked]>label,.edgeever-prose ul[data-type=\"taskList\"] li[data-type=\"taskItem\"]>label,.ProseMirror ul[data-type=\"taskList\"] li[data-type=\"taskItem\"]>label{display:inline-flex;flex:0 0 auto;align-items:center;height:1.5em;height:1lh;margin:0;}" +
+                ".edgeever-prose ul[data-type=\"taskList\"] li[data-checked]>div,.ProseMirror ul[data-type=\"taskList\"] li[data-checked]>div,.edgeever-prose ul[data-type=\"taskList\"] li[data-type=\"taskItem\"]>div,.ProseMirror ul[data-type=\"taskList\"] li[data-type=\"taskItem\"]>div{min-width:0;flex:1 1 auto;}" +
+                ".edgeever-prose ul[data-type=\"taskList\"] li[data-checked]>div>p,.ProseMirror ul[data-type=\"taskList\"] li[data-checked]>div>p,.edgeever-prose ul[data-type=\"taskList\"] li[data-type=\"taskItem\"]>div>p,.ProseMirror ul[data-type=\"taskList\"] li[data-type=\"taskItem\"]>div>p,.edgeever-card-body ul[data-type=\"taskList\"] li>div>p{margin-top:0;margin-bottom:0;}" +
+                ".edgeever-prose ul[data-type=\"taskList\"] li[data-checked]>div>p+p,.ProseMirror ul[data-type=\"taskList\"] li[data-checked]>div>p+p,.edgeever-prose ul[data-type=\"taskList\"] li[data-type=\"taskItem\"]>div>p+p,.ProseMirror ul[data-type=\"taskList\"] li[data-type=\"taskItem\"]>div>p+p,.edgeever-card-body ul[data-type=\"taskList\"] li>div>p+p{margin-top:6px;}"
+
+        private val TASK_LIST_LAYOUT_FIX_CSS_JS_LITERAL =
+            EdgeJson.encodeToString(JsonPrimitive(TASK_LIST_LAYOUT_FIX_CSS))
+
         private const val CAPTURE_SELECTION_JS =
             "(function(){try{if(typeof window.__edgenotesCaptureLiveSelection==='function'){return window.__edgenotesCaptureLiveSelection(true);}var s=(window.EdgeEverEditor&&typeof window.EdgeEverEditor.captureSelection==='function')?window.EdgeEverEditor.captureSelection():null;if(s)return s;return (typeof window.__edgenotesCaptureDomSelectionFallback==='function')?window.__edgenotesCaptureDomSelectionFallback():null;}catch(_){return null;}})();"
 
-        private val SHIM = """
+        internal val SHIM = """
             <script>
             (function () {
               function send(message) {
                 try { window.$BRIDGE_NAME.postMessage(JSON.stringify(message)); } catch (e) {}
               }
               window.webkit = { messageHandlers: { edgeever: { postMessage: send } } };
+
+              var layoutFixCss = $TASK_LIST_LAYOUT_FIX_CSS_JS_LITERAL;
+              function ensureLayoutFixStyle() {
+                try {
+                  var head = document.head || document.documentElement;
+                  if (!head) return;
+                  var el = document.getElementById('edgenotes-layout-fix');
+                  if (!el) {
+                    el = document.createElement('style');
+                    el.id = 'edgenotes-layout-fix';
+                    el.textContent = layoutFixCss;
+                  }
+                  head.appendChild(el);
+                } catch (_) {}
+              }
+              ensureLayoutFixStyle();
+              if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', ensureLayoutFixStyle, { once: true });
+              }
 
               function getEditorEl() {
                 return document.getElementById('editor');
